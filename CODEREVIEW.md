@@ -1,34 +1,34 @@
-## Review — 2026-12-01 (commit: 3ce41f8)
+## Review — 2026-12-01 (commit: 4001516)
 
-**Summary:** Refresh review of 3ce41f8 (both session-start repo-config skips now match git's output with a bash `case` instead of a pipe to grep, plus controls for the `--end-of-options` and lazy-fetch guards). The focus set was every file changed since a063501, including the already-pushed 71642c0 (the cycle fixes from the prior review). No BLOCK or WARN. The push resolves three NOTEs from the a063501 review: the grep-under-pipefail skip, the remote-name test that no longer reached `--end-of-options`, and the maintenance fix that had only a lint pin. /security scanned the 4 surface files since a063501: 0 BLOCK / 0 WARN / 37 NOTE, one resolved and one new. No secrets. tests/run-all.sh: 1332/1332. SECURITY.md is uncommitted and must be committed before pushing.
+**Summary:** Refresh review of 4001516 (tests only: the session-start suite clears the variables that redirect global config, splits the padded promisor case so each case reaches one arm of the skip, checks that the lazy fetch runs no gc, stops `hook_without` from writing a copy when a guard's text is missing, resolves the `grep -q` wrapper's grep with `type -P`, and widens lint's no-pipe-to-grep check). The hook is unchanged. No BLOCK or WARN. The push resolves all six NOTEs from the 3ce41f8 review. Removing either arm of the promisor skip from a copy of the hook makes the matching padded case warn (checked by hand here and by the built-in review), so each case reaches its arm. /security scanned the 2 surface files: 0 BLOCK / 0 WARN / 36 NOTE, one resolved. No secrets. tests/run-all.sh: 1336/1336. SECURITY.md is uncommitted and must be committed before pushing.
 
 **External reviewers:**
 None configured.
 
 **Built-in review:**
-`/code-review high`: 4 findings, 4 kept after Step 6 (all NOTEs).
+`/code-review high`: 6 findings, 6 kept after Step 6 (all NOTEs).
 
 ### Findings
 
-[NOTE] tests/test-session-start-upstream.sh:313 — (claude-code) The `grep -q` wrapper embeds whatever `command -v grep` prints. When grep is a shell function or alias, that is the bare word `grep`, and the wrapper's `exec "grep"` finds itself first on PATH and loops. The hook calls no grep today, so the loop never starts; if a pipe to grep came back, the padded cases would hang the suite instead of failing. Needs grep to be an exported function in the suite's shell. Confidence: medium on the mechanism, low on likelihood.
-  Suggested fix: Optional. Resolve a real path with `type -P grep` and fail the suite when it is empty.
+[NOTE] tests/lint-skills.sh:2205 — (also claude-code) The widened no-pipe-to-grep check still matches one line at a time and only a bare grep name. It misses `| /usr/bin/grep`, `| LC_ALL=C grep`, `| env grep`, `| xargs grep`, `| \grep`, a pipeline whose grep is on the next line after a trailing `|`, and other readers that stop early (`| head -1`, `| sed '/x/{p;q}'`, `| awk '/x/{exit}'`). The padded behavioral cases still catch a reader that stops at its first match, whichever form it takes. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Assert that the two skip blocks contain no `|` outside the regex strings, rather than listing grep forms.
 
-[NOTE] tests/test-session-start-upstream.sh:452-456 — (also claude-code) The padded promisor case pads with a `[remote "-pad"]` section, which trips the `remote.-*` arm by itself, so deleting the `extensions.partialclone\ -*` arm leaves the case passing. The unpadded `partialclone` case does cover that arm, and the label says "dash-named remote config", so the gap is only that the padded case does not isolate the extensions arm past a pipe buffer. Confidence: high on the fact, low on impact (the match is in bash now, so padding affects both arms the same way).
-  Suggested fix: Optional. Pad with a non-matching section after the extensions line, or pad with a matched key that is not dash-named.
+[NOTE] tests/test-session-start-upstream.sh:469-472, tests/README.md:119 — (claude-code) The comment and README row say the padding in each case is config "that only that arm matches". For `pcpadext` the padding is `extensions.partialclone xxxx...`, which matches no arm (the arm needs a value starting with `-`); it is more output from the same scan key. The `pcpadremote` padding (`remote.-pad.url`) does match the remote arm. Confidence: high.
+  Suggested fix: Optional. Say the padding is output of the same scan key that the other arm cannot match.
 
-[NOTE] tests/lint-skills.sh:2205 — (claude-code) The no-pipe-to-grep lint matches only `| grep`; `| egrep`, `| ugrep`, `| command grep`, `|& grep`, and `| rg` pass it. The padded behavioral cases would still catch the regression. Confidence: high on the fact, low on impact.
-  Suggested fix: Optional. Widen the pattern, e.g. `\|&?[[:space:]]*(command[[:space:]]+)?[a-z]*grep\b|\|[[:space:]]*rg\b`.
+[NOTE] tests/test-session-start-upstream.sh:332-343, 472-481 — (claude-code) The padded cases (RISKY_KEYS and both promisor cases) have no in-suite control. They pass on any silent exit, including the hook's `*) exit 0` arm if a git build failed on the 2 MB value. On this host's git 2.34.1, copies of the hook without the extensions arm and without the remote arm each print the warning for the matching case, so the cases do reach their arms here. Confidence: high on the gap, low on likelihood.
+  Suggested fix: Optional. Run each padded case against a `hook_without` copy that lacks its arm and expect a warning.
 
-[NOTE] tests/test-session-start-upstream.sh:88-99 — (claude-code) When `hook_without` cannot find a guard's text it records a failure but still writes the copy, identical to the hook, so the control that follows also fails with "the case no longer reaches the fetch" (or "maintenance"), which points at the wrong cause. Confidence: high on the fact, low on impact (the first failure names the real cause).
-  Suggested fix: Optional. Return non-zero on a missing text and skip that copy's controls.
+[NOTE] tests/test-session-start-upstream.sh:553 — (claude-code) The gc control passes on `after <= before`, which also holds when the control wrote no pack at all. The fsmonitor half of the same control would then fail too, so the pair is not vacuous, but the gc check alone proves nothing in that state. `after < before` held here (2 packs before, 1 after); whether it holds on a git that repacks partial clones into more than one pack is unverified. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Count packs after the fetch and before gc, or assert `after < before` if it holds on the git versions the suite runs on.
 
-[NOTE] tests/test-session-start-upstream.sh:490-505 — The lazy-fetch case is labelled "runs no maintenance or core.fsmonitor command" but observes only the fsmonitor command. `-c core.fsmonitor=` alone would make it pass, so deleting `gc.auto=0` or `maintenance.auto=false` from the fetch leaves the suite green; only the lint pin covers them. Running gc here would repack the repo at session start but runs no repo-chosen command (hooks are off). Confidence: high on the gap, low on impact.
-  Suggested fix: Optional. Also assert no gc ran (pack count or `gc.log` unchanged), or relabel the case to say it covers core.fsmonitor.
+[NOTE] tests/test-session-start-upstream.sh:325-330 — (also claude-code) When `type -P grep` finds nothing, the suite records a failure but still writes a wrapper running `exec "" -q` and runs the `grep -q first on PATH` cases, which pass because the hook calls no grep. The one failure names the cause, so the output is not misleading, but those passes test no wrapper. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Skip the qgrep cases when `real_grep` is empty, as `has_copy` skips cases without a hook copy.
 
-[NOTE] tests/test-session-start-upstream.sh:48-55, 331-333, 342-344, 535-539 — (security) The suite isolates git config by pointing `HOME` at a scratch directory and setting `GIT_CONFIG_NOSYSTEM`. With `GIT_CONFIG_GLOBAL` exported, or `XDG_CONFIG_HOME` exported and `$XDG_CONFIG_HOME/git/config` present, its `git config --global` set/unset pairs write to the user's real global config: each run deletes a single-valued `credential.helper`, `core.alternateRefsCommand`, or `core.sshCommand` there, and a run interrupted during the slow-ssh case leaves `core.sshCommand` pointing into a deleted `/tmp` directory another local account could recreate. Predates this range (f79334b, a063501). This machine exports neither variable. Confidence: high on the mechanism, low on likelihood.
-  Suggested fix: Optional. Add `XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG` (and `GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT`) to the suite's `unset`, and pin that line in lint.
+[NOTE] tests/test-session-start-upstream.sh:59-60 — (claude-code, also security) The unset lines clear the variables that redirect global config but not `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_INDEX_FILE`, or `GIT_CEILING_DIRECTORIES`. With `GIT_COMMON_DIR` exported, the suite's `git -C <clone> config` writes of command-running keys (`core.sshCommand`, `alias.remote-file`) would land in that repo's config. Git does not export it on its own and nothing here sets it. Predates this range. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Optional. Add `GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE` to the suite's `unset`, and update the lint pin.
 
-Carried forward from the 2026-12-01 review of a063501, still present (re-checked this run where the file is in the focus set):
+Carried forward from the 2026-12-01 review of a063501, still present. The two test NOTEs were re-checked this run (line numbers updated); the hook NOTEs were not (the hook is unchanged):
 
 [NOTE] hooks/session-start-upstream.sh:124-126, CLAUDE.md:37 — (security, also inline) The text says only git 2.45 and later read `GIT_NO_LAZY_FETCH`; this host's Ubuntu git 2.34.1 reads it through a distro backport, so the text understates where the second guard applies. Its effect on a normal partial-clone fetch under a git that honors it is exercised only by the "still warns" case on a host with the backport. Confidence: high on the fact, low on impact.
   Suggested fix: Optional. Say "git 2.45 and later, and distro builds with the 2024 lazy-fetch fix".
@@ -42,10 +42,10 @@ Carried forward from the 2026-12-01 review of a063501, still present (re-checked
 [NOTE] hooks/session-start-upstream.sh:130-133, hooks/README.md:162-165 — (claude-code) The text names `clone --reference` as the way a clone gets alternates. `clone --shared`, a local clone of a repo that has alternates, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` do too. Confidence: high on the fact, low on impact.
   Suggested fix: Optional. Give `--reference` as one example ("such as clone --reference or --shared").
 
-[NOTE] tests/test-session-start-upstream.sh:338-350 — (claude-code) The global core.alternateRefsCommand case has no in-suite control showing that this setup runs the command without the hook's override. A plain `git fetch` in a clone with the same alternates file was checked by hand to run it. The new `hook_without` helper would make such a control cheap. Confidence: low that it matters.
+[NOTE] tests/test-session-start-upstream.sh:355-366 — (claude-code) The global core.alternateRefsCommand case has no in-suite control showing that this setup runs the command without the hook's override. A plain `git fetch` in a clone with the same alternates file was checked by hand to run it. The new `hook_without` helper would make such a control cheap. Confidence: low that it matters.
   Suggested fix: Optional. Add a control against a copy of the hook without `-c core.alternateRefsCommand=`.
 
-[NOTE] tests/test-session-start-upstream.sh:341 — (claude-code) The global case reuses `${T}/altstore`, created in the local altrefs case at line 272. Moving or deleting that block would leave the global case pointing at a missing directory. Confidence: high on the coupling, low on impact.
+[NOTE] tests/test-session-start-upstream.sh:357 — (claude-code) The global case reuses `${T}/altstore`, created in the local altrefs case at line 283. Moving or deleting that block would leave the global case pointing at a missing directory. Confidence: high on the coupling, low on impact.
   Suggested fix: Optional. Create the bare store in shared setup, or give the global case its own.
 
 Carried forward from the 2026-12-01 review of f79334b, still present, not re-checked this run:
@@ -448,7 +448,6 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 [NOTE] (carried forward) zat.env-install.sh:227 — Deny entries accumulate across installs; deliberate, since deny entries only narrow.
   Suggested fix: None needed.
 
-
 ### Fixes Applied
 
 None.
@@ -468,6 +467,6 @@ None.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-01, commit a063501): Refresh review of a063501 (tests for the gitProxy and alternateRefsCommand skips); 0 BLOCK, three /security WARNs fixed over two /codefix cycles (committed as 71642c0: `--end-of-options` on the fetch, `-c` settings that keep a lazy-fetch child from running maintenance, and the dash-named promisor skip with `GIT_NO_LAZY_FETCH`), 128 NOTEs. This push resolves three of them.*
+*Prior review (2026-12-01, commit 3ce41f8): Refresh review of 3ce41f8 (session-start skips matched in bash instead of a pipe to grep, plus controls for the `--end-of-options` and lazy-fetch guards); 0 BLOCK, 0 WARN, 131 NOTEs. This push resolves its six new NOTEs.*
 
-<!-- REVIEW_META: {"date":"2026-12-01","commit":"3ce41f8","reviewed_up_to":"3ce41f8476b3aa75fee4b17a80fbc4c6aca7b167","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":131} -->
+<!-- REVIEW_META: {"date":"2026-12-01","commit":"4001516","reviewed_up_to":"4001516af120340cd7719dd9d8aaf8a5d6e6a2fc","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":131} -->
