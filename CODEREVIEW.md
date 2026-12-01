@@ -1,25 +1,26 @@
-## Review — 2026-12-01 (commit: 4001516)
+## Review — 2026-12-01 (commit: 0cde207)
 
-**Summary:** Refresh review of 4001516 (tests only: the session-start suite clears the variables that redirect global config, splits the padded promisor case so each case reaches one arm of the skip, checks that the lazy fetch runs no gc, stops `hook_without` from writing a copy when a guard's text is missing, resolves the `grep -q` wrapper's grep with `type -P`, and widens lint's no-pipe-to-grep check). The hook is unchanged. No BLOCK or WARN. The push resolves all six NOTEs from the 3ce41f8 review. Removing either arm of the promisor skip from a copy of the hook makes the matching padded case warn (checked by hand here and by the built-in review), so each case reaches its arm. /security scanned the 2 surface files: 0 BLOCK / 0 WARN / 36 NOTE, one resolved. No secrets. tests/run-all.sh: 1336/1336. SECURITY.md is uncommitted and must be committed before pushing.
+**Summary:** Refresh review of 0cde207 (comment and docs only: the padded promisor cases' comment in tests/test-session-start-upstream.sh and the matching tests/README.md row now say the `pcpadext` padding matches no arm and the `pcpadremote` padding matches the same remote arm, and that the repo holds nothing the other arm matches). Both statements were checked against the hook's skip (hooks/session-start-upstream.sh:86-91), `PAD` (all `x`), and `new_partial`'s `extensions.partialClone=origin`; they are accurate. No BLOCK or WARN, no new findings. The push resolves the 4001516 review's comment/README NOTE. /security scanned the 1 surface file: 0 BLOCK / 0 WARN / 0 NOTE in scope, 36 NOTEs carried. No secrets. tests/run-all.sh: 1336/1336. SECURITY.md is uncommitted and must be committed before pushing.
 
 **External reviewers:**
 None configured.
 
 **Built-in review:**
-`/code-review high`: 6 findings, 6 kept after Step 6 (all NOTEs).
+`/code-review high`: 0 findings, 0 kept after Step 6.
 
 ### Findings
+
+No new issues found.
+
+Carried forward from the 2026-12-01 review of 4001516, still present. The test-file line numbers are updated for this push's two added comment lines; the findings were not otherwise re-checked:
 
 [NOTE] tests/lint-skills.sh:2205 — (also claude-code) The widened no-pipe-to-grep check still matches one line at a time and only a bare grep name. It misses `| /usr/bin/grep`, `| LC_ALL=C grep`, `| env grep`, `| xargs grep`, `| \grep`, a pipeline whose grep is on the next line after a trailing `|`, and other readers that stop early (`| head -1`, `| sed '/x/{p;q}'`, `| awk '/x/{exit}'`). The padded behavioral cases still catch a reader that stops at its first match, whichever form it takes. Confidence: high on the fact, low on impact.
   Suggested fix: Optional. Assert that the two skip blocks contain no `|` outside the regex strings, rather than listing grep forms.
 
-[NOTE] tests/test-session-start-upstream.sh:469-472, tests/README.md:119 — (claude-code) The comment and README row say the padding in each case is config "that only that arm matches". For `pcpadext` the padding is `extensions.partialclone xxxx...`, which matches no arm (the arm needs a value starting with `-`); it is more output from the same scan key. The `pcpadremote` padding (`remote.-pad.url`) does match the remote arm. Confidence: high.
-  Suggested fix: Optional. Say the padding is output of the same scan key that the other arm cannot match.
-
-[NOTE] tests/test-session-start-upstream.sh:332-343, 472-481 — (claude-code) The padded cases (RISKY_KEYS and both promisor cases) have no in-suite control. They pass on any silent exit, including the hook's `*) exit 0` arm if a git build failed on the 2 MB value. On this host's git 2.34.1, copies of the hook without the extensions arm and without the remote arm each print the warning for the matching case, so the cases do reach their arms here. Confidence: high on the gap, low on likelihood.
+[NOTE] tests/test-session-start-upstream.sh:332-343, 474-483 — (claude-code) The padded cases (RISKY_KEYS and both promisor cases) have no in-suite control. They pass on any silent exit, including the hook's `*) exit 0` arm if a git build failed on the 2 MB value. On this host's git 2.34.1, copies of the hook without the extensions arm and without the remote arm each print the warning for the matching case, so the cases do reach their arms here. Confidence: high on the gap, low on likelihood.
   Suggested fix: Optional. Run each padded case against a `hook_without` copy that lacks its arm and expect a warning.
 
-[NOTE] tests/test-session-start-upstream.sh:553 — (claude-code) The gc control passes on `after <= before`, which also holds when the control wrote no pack at all. The fsmonitor half of the same control would then fail too, so the pair is not vacuous, but the gc check alone proves nothing in that state. `after < before` held here (2 packs before, 1 after); whether it holds on a git that repacks partial clones into more than one pack is unverified. Confidence: high on the fact, low on impact.
+[NOTE] tests/test-session-start-upstream.sh:555 — (claude-code) The gc control passes on `after <= before`, which also holds when the control wrote no pack at all. The fsmonitor half of the same control would then fail too, so the pair is not vacuous, but the gc check alone proves nothing in that state. `after < before` held here (2 packs before, 1 after); whether it holds on a git that repacks partial clones into more than one pack is unverified. Confidence: high on the fact, low on impact.
   Suggested fix: Optional. Count packs after the fetch and before gc, or assert `after < before` if it holds on the git versions the suite runs on.
 
 [NOTE] tests/test-session-start-upstream.sh:325-330 — (also claude-code) When `type -P grep` finds nothing, the suite records a failure but still writes a wrapper running `exec "" -q` and runs the `grep -q first on PATH` cases, which pass because the hook calls no grep. The one failure names the cause, so the output is not misleading, but those passes test no wrapper. Confidence: high on the fact, low on impact.
@@ -467,6 +468,6 @@ None.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-01, commit 3ce41f8): Refresh review of 3ce41f8 (session-start skips matched in bash instead of a pipe to grep, plus controls for the `--end-of-options` and lazy-fetch guards); 0 BLOCK, 0 WARN, 131 NOTEs. This push resolves its six new NOTEs.*
+*Prior review (2026-12-01, commit 4001516): Refresh review of 4001516 (session-start test hardening: cleared global-config variables, split padded promisor cases, a gc check on the lazy fetch, and a wider lint no-pipe-to-grep check); 0 BLOCK, 0 WARN, 131 NOTEs. This push resolves its comment/README NOTE about the padded cases.*
 
-<!-- REVIEW_META: {"date":"2026-12-01","commit":"4001516","reviewed_up_to":"4001516af120340cd7719dd9d8aaf8a5d6e6a2fc","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":131} -->
+<!-- REVIEW_META: {"date":"2026-12-01","commit":"0cde207","reviewed_up_to":"0cde207255b5bb50b4b44fd52eea3034732f793a","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":130} -->

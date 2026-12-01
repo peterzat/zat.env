@@ -1,14 +1,10 @@
 ## Security Review — 2026-12-01 (scope: paths)
 
-**Summary:** Path-scoped scan, at HEAD 4001516, of the two files `codereview-marker
-surface` lists against origin/main (tests/lint-skills.sh and
-tests/test-session-start-upstream.sh). The range is 4001516 alone, which closes the
-six NOTEs of the 3ce41f8 code review. It resolves the test-suite NOTE: line 60 of the
-suite now clears XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL, GIT_CONFIG, GIT_CONFIG_PARAMETERS,
-and GIT_CONFIG_COUNT before its first git command, so its `git config --global`
-writes stay in the scratch HOME, and lint pins the line. No new findings, no
-secrets, no PII. Totals: 0 BLOCK / 0 WARN / 36 NOTE, all carried from files outside
-this scope.
+**Summary:** Path-scoped scan, at HEAD 0cde207, of tests/test-session-start-upstream.sh,
+the one file `codereview-marker surface` lists against origin/main; the range (0cde207)
+changes only the comment above the padded promisor cases (lines 466-473). The whole
+file was re-read and holds no findings, secrets, or PII; the totals, 0 BLOCK / 0 WARN /
+36 NOTE, are all carried from files outside this scope.
 
 ### Findings
 
@@ -223,68 +219,52 @@ caller's unpushed commit subjects to api.openai.com and generativelanguage.googl
   Status: found 2026-10-01 at 379af38; last checked 2026-10-02 at c03a14c; carried, not re-checked
 ```
 
-Resolved: the test-suite NOTE (tests/test-session-start-upstream.sh:48-55, 331-333,
-342-344, 535-539 at 3ce41f8). Line 60 unsets XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL,
-GIT_CONFIG, GIT_CONFIG_PARAMETERS, and GIT_CONFIG_COUNT after HOME moves to the
-scratch directory (line 54) and before any git command, and nothing later sets
-them. With them cleared, git-config(1) as installed here (2.34.1) puts both global
-files under HOME (`~/.gitconfig`, and `$HOME/.config/git/config` when
-XDG_CONFIG_HOME is unset), so the three set-then-unset pairs (lines 347 and 349,
-358 and 360, 586 and 590) write only inside the scratch directory the EXIT trap
-removes, and an interrupted run leaves nothing in the user's config. GIT_CONFIG no
-longer redirects the scratch repos' `git config` writes, and no command-scope
-setting reaches the hook runs. tests/lint-skills.sh:2207-2209 pins the line as a
-whole line. The other 36 NOTEs are carried, since their files are outside this
-scope; the two session-start hook NOTEs are condensed, with their Status lines
-kept.
+No finding was open in tests/test-session-start-upstream.sh, so none is re-checked
+or resolved. The 36 NOTEs above are carried, since their files are outside this
+scope.
 
 ### Coverage
 
-All eight dimensions were reviewed for the two files at HEAD 4001516; the working
+All eight dimensions were reviewed for the one file at HEAD 0cde207; the working
 tree was clean throughout.
 
-- Read in full: tests/test-session-start-upstream.sh (638 lines) and the
-  origin/main..HEAD diff of both files. hooks/session-start-upstream.sh was read
-  for context only; it is outside this scope.
-- tests/lint-skills.sh (2365 lines): read its helpers (lines 1-43), the
-  shellcheck and frontmatter sections (lines 2058-2138), and the session-start
-  section (lines 2148-2257), and searched the whole file for constructs that run
-  commands. It runs no repository script: it reads files with grep, sed, awk, and
-  jq, runs shellcheck, and parses frontmatter with `yaml.safe_load`. Every number
-  it passes to sed or to arithmetic comes from `grep -n`, `grep -c`, or a
-  digit-only extraction.
-- A scratch probe of where `git config --global` writes after the suite's unset
-  was declined by the permission system and not retried, so the resolution rests
-  on the code and on git-config(1) as installed here.
+- Read in full: tests/test-session-start-upstream.sh (640 lines) and the
+  origin/main..HEAD diff, which touches only its comment at lines 466-473 and the
+  tests/README.md row that describes the same cases (plain markdown, outside the
+  surface). hooks/session-start-upstream.sh was read for context only; it is
+  outside this scope.
 - Considered, not a finding:
-  - The widened no-pipe-to-grep pin (tests/lint-skills.sh:2205) still passes
-    `| /usr/bin/grep`, `| \grep`, `| LC_ALL=C grep`, `| env grep`, and a pipe whose
-    grep is on the next line (checked against sample lines in the scratchpad). The
-    padded cases catch any reader that exits early with 2 MB unread, through the
-    `grep -q` wrapper on PATH or by itself, so a regression this host's suite would
-    miss needs a reader named by absolute path that stops early on another host and
-    reads everything here. Test coverage, not a vulnerability.
-  - tests/lint-skills.sh:2106-2113 run `python3 -c`, which puts the working
-    directory first on sys.path, so a `yaml.py` in the directory the lint starts
-    from would run. The lint runs from the zat.env root, whose scripts the suite
-    already executes; this needs the user to start zat.env's suite inside a folder
-    someone else prepared. Unchanged by this range.
-  - If `mktemp -d` fails, T is empty and bash 5.1's `cd ""` succeeds (checked
-    here), so `${T}` paths resolve at `/` and HOME becomes /home; for a non-root
-    user every write there fails. Another account can at most make mktemp fail, not
-    choose where the writes land.
-  - The suite does not clear GIT_COMMON_DIR. Exported, it would send the scratch
-    repos' local-scope `git config` writes, which name commands inside the scratch
-    directory, to `$GIT_COMMON_DIR/config` (gitrepository-layout(5)). Nothing in
-    this repo sets it (its .git/hooks are git-lfs's), and a shell that exported it
-    would point every repository at one config, so a user would not run with it.
+  - Network: every remote the suite names is a local path or a host under
+    `.invalid` (lines 257, 277, 587, 613, 626), and every ssh, proxy, and
+    fsmonitor command it configures is a script inside the scratch directory, so
+    no case reaches a real host. If the global core.sshCommand write at line 588
+    failed, the hook would run the real ssh, which cannot resolve a `.invalid`
+    name.
+  - The generated scripts (lines 227, 273, 329, 375, 513, 578-582, 606-610, 623)
+    and the commands written into scratch-repo config (for example lines 258, 263,
+    268) put `${T}`, and at line 329 the `type -P grep` path, into text a shell
+    runs. Both come from the runner's own TMPDIR and PATH, not from repository
+    content, and the scripts sit in the `mktemp -d` directory (mode 0700), which no
+    other account can write.
+  - The suite still does not clear GIT_COMMON_DIR (nor GIT_OBJECT_DIRECTORY or
+    GIT_INDEX_FILE). Exported, GIT_COMMON_DIR would send the scratch repos'
+    local-scope `git config` writes, which name commands, to that directory's
+    config (gitrepository-layout(5)). It comes only from the environment the
+    runner starts the suite in, and nothing in zat.env sets it, so this is a
+    robustness gap with no attack path; CODEREVIEW.md carries it as a NOTE
+    (tests/test-session-start-upstream.sh:59-60). Same conclusion as the prior
+    scan.
+  - If `mktemp -d` fails, T is empty, `${T}` paths resolve at `/`, and HOME
+    becomes /home; for a non-root user every write there fails. Unchanged since
+    the prior scan.
 - Not verified: git other than 2.34.1, Windows, and macOS.
 
-Git history checked for secrets: `git log -p --text --follow -3` for both files,
+Git history checked for secrets: `git log -p --text --follow -3` for
+tests/test-session-start-upstream.sh, and its full 8-commit history,
 pattern-scanned for OpenAI, Anthropic, Google, GitHub, AWS, Slack, and Tailscale
 keys, private-key headers, and generic key/token/secret/password assignments. No
-hits. Neither file handles credentials or carries a `diff` or `binary` attribute.
-PII: none; the suite's only address is test@example.invalid.
+hits. The file handles no credentials and carries no `diff` or `binary`
+attribute. PII: none; its only address is test@example.invalid.
 
 ### Accepted Risks
 
@@ -369,10 +349,11 @@ PII: none; the suite's only address is test@example.invalid.
   above); /codereview external has no such check.
 
 ---
-*Prior review (2026-12-01, scope: paths, at 3ce41f8): CLAUDE.md, the session-start
-hook, its suite, and lint for a063501..3ce41f8; 0 BLOCK / 0 WARN / 37 NOTE, no
-secrets. It resolved the grep-dependency NOTE (3ce41f8 matches both repo-config
-skips in bash rather than piping to grep) and opened the test-suite NOTE this scan
-resolves.*
+*Prior review (2026-12-01, scope: paths, at 4001516): tests/lint-skills.sh and
+tests/test-session-start-upstream.sh for 4001516; 0 BLOCK / 0 WARN / 36 NOTE, no
+secrets. It resolved the test-suite NOTE: line 60 of the suite clears the variables
+that point git at another global config before its first git command, so the
+suite's `git config --global` writes stay in the scratch HOME, and lint pins the
+line.*
 
-<!-- SECURITY_META: {"date":"2026-12-01","commit":"4001516af120340cd7719dd9d8aaf8a5d6e6a2fc","scope":"paths","scanned_files":["tests/lint-skills.sh","tests/test-session-start-upstream.sh"],"block":0,"warn":0,"note":36} -->
+<!-- SECURITY_META: {"date":"2026-12-01","commit":"0cde207255b5bb50b4b44fd52eea3034732f793a","scope":"paths","scanned_files":["tests/test-session-start-upstream.sh"],"block":0,"warn":0,"note":36} -->
