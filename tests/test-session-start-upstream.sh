@@ -466,9 +466,11 @@ done
 # The promisor scan, padded past a pipe buffer, with grep -q first on PATH
 # (see the padded RISKY_KEYS case). GIT_NO_LAZY_FETCH alone would stop the
 # command, so the check that counts is no fetch and no warning. Each case
-# reaches one arm of the skip: the padding after the option-shaped value is
-# config the scan reports that only that arm matches (a second, ordinary
-# extensions.partialClone value; a second dash-named remote).
+# can be skipped by one arm only: the padding after the option-shaped value
+# is config the scan reports, and the repo holds nothing the other arm
+# matches. For extensions.partialClone the padding is a second, ordinary
+# value, which no arm matches; for a promisor remote it is a second
+# dash-named remote, which the same remote arm matches.
 c=$(new_partial pcpadext)
 git -C "${c}" config extensions.partialClone "--upload-pack=touch ${T}/pcpadext.ran; git-upload-pack"
 printf '[extensions]\n\tpartialClone = %s\n' "${PAD}" >> "${c}/.git/config"
