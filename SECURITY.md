@@ -1,178 +1,77 @@
 ## Security Review — 2026-12-01 (scope: paths)
 
-**Summary:** Path-scoped scan, at HEAD d400b50, of the seven files `codereview-marker surface` lists
-against origin/main (f2448fe): CLAUDE.md, claude/marketplace/.claude-plugin/marketplace.json,
-hooks/session-start-upstream.sh, tests/lint-skills.sh, tests/run-all.sh,
-tests/test-session-start-upstream.sh, and zat.env-install.sh, as changed by 45e9dc8 (claude.ai sync
-off), 9c4cf72 (session-start upstream check), and d400b50 (pinned Anthropic skills). One new WARN:
-the new SessionStart hook runs `git fetch` in every repository a session starts in, and the fetch
-runs commands that repository's own `.git/config` names, which Claude Code's own git calls
-neutralize; six cases ran a command in scratch repos. Two new NOTEs: the same fetch can move the
-review base during a /codereview run, through the `claude -p` child that review starts, and it
-defeats `--force-with-lease`; the documented pin-review diff leaves out the document-skills plugin
-root, from which Claude Code loads hooks and MCP servers. The sync-off seeding matches Claude Code
-2.1.330's settings schema, and the pin is honored (both plugins installed at e4bb5d9). The three
-installer NOTEs still hold. No secrets. Totals: 0 BLOCK / 1 WARN / 36 NOTE.
+**Summary:** Path-scoped scan of the four files `codereview-marker surface` lists
+for 5e6bfb8..f79334b (CLAUDE.md, hooks/session-start-upstream.sh,
+tests/lint-skills.sh, tests/test-session-start-upstream.sh), first at HEAD f79334b
+and then post-fix across two /codefix cycles on the working tree (HEAD still
+f79334b, the four files uncommitted). f79334b resolved the d400b50 config-command
+WARN for the keys it lists and the CLAUDE.md:79 pin-move NOTE. The first fix cycle
+closed the padded-config skip bypass (`grep -E ... >/dev/null`) and stopped the
+partial-clone `pre-auto-gc` hook (`-c core.hooksPath=/dev/null` on rev-list). The
+second cycle resolved all three WARNs this scan had opened in the hook: rev-list's
+`--missing=allow-promisor` stops the lazy fetch, so no auto-maintenance and no
+repo-set `core.fsmonitor` command runs; and `RISKY_KEYS` now also lists `alias.*`,
+`remote.*.vcs`, `http.*`, and `remote.*.proxy`, so a folder's own `.git/config` can
+no longer reach a repo alias through a helper-form URL, nor steer the fetch with its
+own `http.*` or per-remote proxy keys (such a repo is skipped before any fetch). The
+mid-review ref-move NOTE still holds. No secrets, no PII. Totals: 0 BLOCK / 0 WARN /
+35 NOTE.
 
 ### Findings
 
 ```
-[WARN] hooks/session-start-upstream.sh:53-70 — the hook runs `git fetch` in whatever repository a
-session starts in, before anyone types, and the fetch carries out commands named in that
-repository's own `.git/config`; `core.hooksPath=/dev/null` (line 67) stops git hooks only.
-  Attack vector: someone hands the user a directory whose `.git` was not made by a clone on this
-    machine (a project tarball or zip, a bug-report reproduction, a synced or shared folder), with
-    a branch that has an upstream and one of: `remote.origin.uploadpack`; `core.sshCommand`, which
-    line 55 reads and line 61 exports on purpose; `protocol.ext.allow` with an `ext::` remote URL,
-    or with a `url.<base>.insteadOf` rewrite to one; `core.alternateRefsCommand` with an
-    alternates file; or `credential.helper` for a remote that answers 401. The user starts
-    `claude` there to look at it. Interactive sessions skip hooks until the folder is trusted, but
-    Claude Code looks trust up for the folder and each parent, and /home/peter/src is trusted on
-    this host, so a folder unpacked under ~/src shows no dialog; elsewhere the dialog lists what
-    the folder's own Claude settings would run (hooks, MCP servers), not `.git/config`. The
-    command runs as the user, the hook exits 0, and nothing is printed. A project
-    `.claude/settings.json` hook reaches the same result once a folder is trusted, which keeps this
-    below BLOCK. But Claude Code passes overrides for these settings on its own git calls, so
-    without this hook a session start runs none of them.
-  Evidence: this scan, in scratch clones under a HOME with no git config (GIT_CONFIG_NOSYSTEM=1, as
-    the test suite does): each of the six cases above made the hook create a marker file, with
-    exit 0 and no output; a clone with no added config ran nothing. Claude Code 2.1.330 passes `-c
-    core.hooksPath=/dev/null -c core.fsmonitor= -c core.askPass=` on its own git calls,
-    `GIT_ALLOW_PROTOCOL=https:http:ssh` on its own fetches, and `protocol.ext.allow=never` and
-    `safe.bareRepository=explicit` on others; it skips every hook while trust is not accepted
-    ("Skipping ... hook execution - workspace trust not accepted"). tests/lint-skills.sh:2151 calls
-    the hook's guards "free of the repo's own code", and README.md:226 says the fetch "updates the
-    remote-tracking ref and nothing else". Confidence: high on the mechanism, low on likelihood.
-  Remediation: for the fetch, export `GIT_ALLOW_PROTOCOL=file:http:https:ssh` (refuses `ext::`,
-    `fd::`, `git://` through `core.gitProxy`, and remote helpers, after any `insteadOf` rewrite),
-    pass `--upload-pack=git-upload-pack` and `-c core.alternateRefsCommand=`, read
-    `core.sshCommand` with `--global` and then `--system` only, and stay silent when `git config
-    --local --includes` or `--worktree` names any `credential.` key. A sketch with the first four
-    changes ran none of the four commands it was tested against (uploadpack, sshCommand, `ext::`,
-    alternates) and still warned on a clone one commit behind. Add a test per case, pin the options
-    in lint, state the rule in CLAUDE.md's hook contract (line 37), and correct the lint comment
-    and the README line.
-  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at d400b50
+[NOTE] hooks/session-start-upstream.sh:100-102, 123 — the fetch moves the
+upstream's remote-tracking ref whenever any session starts in the repository,
+including the `claude -p "/code-review high"` child that /codereview launches
+after its Step 3 (the d400b50 review confirmed `-p` sessions run this SessionStart
+hook, `hook_started SessionStart:startup`). That ref is the review base, which
+bin/codereview-marker resolves by name on every call, so an upstream push from
+another machine during a review leaves the Step 8 marker bound to a diff the Step
+2 review did not read, and a `--force-with-lease` push no longer protects the
+commits that arrived. The RISKY_KEYS skip does not change this: the zat.env repo
+sets no risky local key, so its session-start fetch still moves origin/main
+mid-review.
+  Attack vector: no adversary. Another machine (the case the hook exists for)
+    pushes commit U while a review runs here. The child session's fetch moves
+    origin/main, so /security's file list (Step 5), the external reviewers' diff
+    (Step 5.5), and the marker (Step 8) use the new base while the inline review
+    used the old one. The marker then covers the reviewed changes plus the reversal
+    of U. A plain push is refused as non-fast-forward, but `git push
+    --force-with-lease` now matches its lease and discards U, the case git-push(1)
+    warns about. If the upstream was rewound instead, the marker vouches for
+    commits the review did not read, and the push re-publishes them as a
+    fast-forward.
+  Evidence: claude/skills/codereview/SKILL.md Step 2 (the review diff), the child
+    launch after Step 3, and the Step 8 marker write; `codereview-marker base`
+    prints `origin/main`, not a commit. Confidence: medium that a `-p` session
+    moves the base mid-review, low on likelihood.
+  Remediation: have /codereview record `git rev-parse "$(codereview-marker base)"`
+    at Step 2 and refuse to write the marker when the base has moved by Step 8,
+    telling the user to re-run; or give the hook an opt-out that /codereview sets
+    when it launches the child. Name the force-with-lease interaction beside the
+    hook in README.
+  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at f79334b
 
-[NOTE] hooks/session-start-upstream.sh:67-70, zat.env-install.sh:426 — the fetch moves the
-upstream's remote-tracking ref whenever any session starts in the repository, including the
-`claude -p "/code-review high"` child that /codereview starts after its Step 3, and that ref is the
-review base, which bin/codereview-marker resolves by name on every call (lines 119-128, 170-178),
-so an upstream push from another machine during a review leaves the Step 8 marker bound to a diff
-the Step 2 review did not read, and a `--force-with-lease` push no longer protects the commits that
-arrived.
-  Attack vector: no adversary. Another machine (the case the hook exists for) pushes commit U while
-    a review runs here. The child session's fetch moves origin/main, so /security's file list
-    (Step 5), the external reviewers' diff (Step 5.5), and the marker (Step 8) use the new base
-    while the inline review used the old one. The marker then covers the reviewed changes plus the
-    reversal of U. A plain push is refused as non-fast-forward, but `git push --force-with-lease`
-    now matches its lease and discards U, the case git-push(1) warns about ("interacts very badly
-    with anything that implicitly runs git fetch on the remote to be pushed to in the
-    background"). If the upstream was rewound instead, the marker vouches for commits the review
-    did not read, and the push re-publishes them as a fast-forward.
-  Evidence: claude/skills/codereview/SKILL.md:248 (Step 2 diff), 532 (child launch), 682 (marker
-    write); `resolve_base` prints `origin/main`, not a commit. The child session this review
-    started (transcript 89bf857e, entrypoint sdk-cli) began at 15:14:55, after the 15:09 install
-    registered the hook. Claude Code 2.1.330 has SessionStart handling for headless sessions, but a
-    silent hook run leaves no record, so the child's fetch was not observed. Confidence: medium
-    that `-p` sessions run the hook, low on likelihood.
-  Remediation: have /codereview record `git rev-parse "$(codereview-marker base)"` at Step 2 and
-    refuse to write the marker when the base has moved by Step 8, telling the user to re-run; or
-    have the hook skip the fetch when no one reads its warning (`CLAUDE_CODE_ENTRYPOINT` reaches
-    child processes, but whether the hook sees `sdk-cli` in a `-p` session was not checked). Name
-    the force-with-lease interaction beside the hook in README.
-  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at d400b50
+[NOTE] zat.env-install.sh:76 — the installer sets `core.excludesfile` to the
+repo's ignore-global on every run, replacing any global ignore file the user
+already had, with no message, so the patterns that file held, secret patterns
+included, stop applying in every repository.
+  Status: found 2026-11-13 at 9702e80; last checked 2026-12-01 at d400b50; carried, not re-checked
 
-[NOTE] CLAUDE.md:79 — the step for moving the pin diffs only the five skill directories (`git diff
-<old>..<new> -- skills/docx skills/pdf skills/pptx skills/xlsx skills/skill-creator`), but
-document-skills is rooted at `skills/` (claude/marketplace/.claude-plugin/marketplace.json:16), and
-Claude Code loads a plugin root's `hooks/hooks.json` and `.mcp.json` whatever the entry's `skills`
-list says, so a hook or MCP server added there by a later commit arrives with the next pin move
-without appearing in that diff.
-  Attack vector: a later anthropics/skills commit adds `skills/hooks/hooks.json` (a SessionStart
-    hook for one of its skills, say) or `skills/.mcp.json`. The maintainer moves the pin after
-    reading the documented diff, which shows neither file, and re-runs the installer. Every session
-    then runs that hook as the user or starts that server. The source is Anthropic's own
-    repository, so this is a gap in the review step rather than an attack path, but the pin exists
-    so that what runs here has been read.
-  Evidence: Claude Code 2.1.330's plugin schema describes manifest hooks as "in addition to those
-    in hooks/hooks.json, if it exists", and its loader names `.mcp.json` and `hooks/hooks.json` at
-    the plugin root. CLAUDE.md:79 records that a repo-root `github` source loaded all 19 skills
-    "whatever its `skills` list said", which is the same root discovery. At the current pin the
-    installed root (~/.claude/plugins/cache/zat-env/document-skills/e4bb5d960d87-32c1cf49) holds
-    only skill directories: no `hooks/`, `.mcp.json`, `.lsp.json`, `commands/`, `agents/`, or
-    `.claude-plugin/`. skill-creator's root, which the diff covers whole, has an `agents/` directory
-    of three prompt files. Confidence: high that Claude Code reads both files from a plugin root,
-    medium that it does so for this `strict: false` entry, low on likelihood.
-  Remediation: add `git ls-tree --name-only <new> -- skills/` to the step and stop when the
-    document-skills root lists anything but skill directories, or have the installer warn when the
-    installed root holds a `hooks` directory, `.mcp.json`, `commands`, or `agents`.
-  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at d400b50
+[NOTE] zat.env-install.sh:200, 218 — every settings.json write creates a new file
+at the process umask and moves it into place (also lines 232, 290, 299, 308, 330,
+376, 393, 411, 433), so a settings.json the user restricted to 0600 comes back
+0644 or 0664 on each run, and the directories the script creates with `mkdir -p`
+(lines 86, 97, 117) take the same umask.
+  Status: found 2026-10-13 at 0ccfae7; last checked 2026-12-01 at d400b50; carried, not re-checked
 
-[NOTE] zat.env-install.sh:76 — the installer sets `core.excludesfile` to the repo's ignore-global on
-every run, replacing any global ignore file the user already had, with no message, so the patterns
-that file held, secret patterns included, stop applying in every repository.
-  Attack vector: no adversary. An adopter's existing global ignore covers credential files that
-    ignore-global's four secret patterns (`.env`, `*.pem`, `*.key`, `*.secret`) do not, such as
-    `.env.*`, `*.tfvars`, or `credentials.json`. After the install those files show as untracked
-    in every repository without its own rule, and a `git add -A` stages them. The old file stays on
-    disk, and nothing says it was disconnected; README.md:222 describes the new pointer, not the
-    replacement.
-  Evidence: line 76 runs `git config --global core.excludesfile` unconditionally, and git 2.34.1
-    keeps only the last value set for that key in a global config. On this host the setting points
-    at ignore-global. Confidence: high on the mechanism, low on likelihood (it needs a prior global
-    ignore that names secret files).
-  Remediation: when `git config --global core.excludesfile` already names a different file, leave
-    it and print a warning that names both files, or point the setting at a user-owned file seeded
-    from ignore-global with the old file's patterns appended (the seeded file a CODEREVIEW.md NOTE
-    on gitconfig/ignore-global:24 proposed for another reason).
-  Status: found 2026-11-13 at 9702e80; last checked 2026-12-01 at d400b50
-
-[NOTE] zat.env-install.sh:200, 218 — every settings.json write creates a new file at the process
-umask and moves it into place (also lines 232, 290, 299, 308, 330, 376, 393, 411, 433), so a
-settings.json the user restricted to 0600 comes back 0644 or 0664 on each run, and the directories
-the script creates with `mkdir -p` (lines 86, 97, 117) take the same umask.
-  Attack vector: settings.json can hold secrets in its `env` block, and its hooks run as the user.
-    Where another account can traverse the home directory (macOS creates /Users/<name> as 0755),
-    that account can read the file after a re-run. With umask 0002 and a primary group shared with
-    other accounts, it can also edit the hooks, or replace entries in a group-writable ~/.claude or
-    ~/bin, where ~/bin/codereview-marker is the script the push gate runs by name. Not reachable on
-    this host: the home directory is 0750, and group peter has no other members. The installer
-    itself writes no secret there.
-  Evidence: no `umask` command in the script (lines 147 and 191 mention it only in comments); umask
-    0002 here; ~/.claude/settings.json at 0664; ~/.claude, ~/.claude/skills, and ~/bin at 0775
-    (which run created them is not known); the home directory at 0750; group peter with no other
-    members. Every write listed above, the sync-key write at 232 and the SessionStart registration
-    at 433 included, uses the same `jq ... > tmp && mv` pattern, and a 0600 file rewritten that way
-    comes back 0664 under umask 0002. Confidence: high on the mechanism, low on reachability.
-  Remediation: `umask 077` at the top of the installer, so the files and directories it creates
-    are owner-only, or restore the file's previous mode after each rewrite.
-  Status: found 2026-10-13 at 0ccfae7; last checked 2026-12-01 at d400b50
-
-[NOTE] zat.env-install.sh:199-201, 218, 232, 362-377 — the installer writes `{}` only when
-settings.json is missing; on one that exists but is empty or holds only white space, every jq step
-exits 0 with no output, so each step moves an empty file into place and prints its success line,
-"Added pre-push hook (Bash, Monitor, and PowerShell)" included, and the run ends with no hook,
-permission, classifyAllShell, or sync-off entry written.
-  Attack vector: no adversary. ~/.claude/settings.json is left empty (a `touch`, an editor saving an
-    empty buffer) and the user runs the installer. Claude Code loads an empty settings file as `{}`
-    with no error, so sessions run with no push gate, no deny entries, no classifyAllShell, and
-    claude.ai skill and plugin sync still on. A push then reaches the user as an ordinary
-    permission prompt, or the auto-mode classifier, with no /codereview or /security run first,
-    while the install output said the gate was added. The run's only signs are blank values on
-    its effort and sync lines.
-  Evidence: lines 199-201 write `{}` only when the file is missing, no step checks that the file
-    holds a JSON object, and every settings step, the sync-key step at 232 and the SessionStart
-    registration at 421-433 included, is `jq ... > tmp && mv` followed by its success line. jq 1.6
-    exits 0 with no output on a 0-byte or white-space-only file, and Claude Code 2.1.311 and
-    2.1.317 return `{settings:{}, errors:[], loadState:"loaded"}` for a settings file whose text
-    trims to empty. No source of an empty settings.json was traced, in the repo's docs or on this
-    host. Confidence: high on the mechanism, low on likelihood.
-  Remediation: before the first settings step, write `{}` when the file is missing or holds only
-    white space, and stop with an error when `jq -e 'type == "object"'` fails on it; have each step
-    fail the run when jq fails instead of printing its success line. Pin the guard in
-    tests/lint-skills.sh.
-  Status: found 2026-11-13 at 9702e80; last checked 2026-12-01 at d400b50
+[NOTE] zat.env-install.sh:199-201, 218, 232, 362-377 — the installer writes `{}`
+only when settings.json is missing; on one that exists but is empty or holds only
+white space, every jq step exits 0 with no output, so each step moves an empty
+file into place and prints its success line, "Added pre-push hook (Bash, Monitor,
+and PowerShell)" included, and the run ends with no hook, permission,
+classifyAllShell, or sync-off entry written.
+  Status: found 2026-11-13 at 9702e80; last checked 2026-12-01 at d400b50; carried, not re-checked
 
 [NOTE] claude/references/networking.md:13-14 — the bind commands that replaced the 0.0.0.0 rule,
 which claude/global-claude.md:108 points to, put `$(tailscale ip -4)` directly in the bind
@@ -350,93 +249,154 @@ caller's unpushed commit subjects to api.openai.com and generativelanguage.googl
   Status: found 2026-10-01 at 379af38; last checked 2026-10-02 at c03a14c; carried, not re-checked
 ```
 
-No prior finding was resolved in this scope: the three installer NOTEs were re-checked and still
-hold. The claude/references/networking.md:13-14 NOTE is carried, condensed: 7115907 changed that
-file to apply its remediation, but plain markdown is outside `codereview-marker surface` (the
-bin/codereview-marker:131-144 NOTE), so no /security scan has re-checked it. The global-claude.md
-NOTE is carried, condensed, and the other 29 prior NOTEs are carried with their Status lines
-unchanged.
+Two prior findings were resolved this scan, both on files in scope:
+
+- The d400b50 WARN (hooks/session-start-upstream.sh:53-70, the session-start fetch
+  running commands the repo's own config names) is resolved by f79334b. The hook
+  now skips a repo whose local or worktree config sets a `RISKY_KEYS` key and
+  exports `GIT_ALLOW_PROTOCOL=file:http:https:ssh` and `-c
+  core.alternateRefsCommand=`. This scan drove scratch clones setting each of the
+  six listed cases (`core.sshCommand`, `remote.origin.uploadpack`,
+  `credential.helper`, `core.alternateRefsCommand`, an `ext::` remote with
+  `protocol.ext.allow=always`, an `insteadOf` rewrite to `ext::`) plus
+  `core.gitProxy`: in every case no command ran, the remote-tracking ref did not
+  move, and the hook was silent at exit 0. (The new WARN above is a distinct
+  mechanism, the unguarded rev-list, not a regression of this one.)
+- The CLAUDE.md:79 NOTE (the pin-move step diffed only the five skill directories
+  and missed files at the `document-skills` plugin root) is resolved by f79334b.
+  Line 79 now adds `git diff --stat <old>..<new> -- skills` for anything new
+  directly under `skills/` (`hooks/`, `.mcp.json`, `agents/`, `commands/`,
+  `.claude-plugin/`) and names it the plugin root Claude Code loads from.
+
+The mid-review ref-move NOTE was re-checked (its file is in scope) and still holds;
+f79334b's RISKY_KEYS skip does not affect it, since zat.env sets no risky local
+key. The three zat.env-install.sh NOTEs are carried, condensed: the installer is
+outside this scope, so they were not re-checked. The remaining 31 prior NOTEs are
+carried with their Status lines unchanged.
+
+Post-fix, across two /codefix cycles on the working tree (HEAD still f79334b; the
+four listed files uncommitted). The first cycle changed the RISKY_KEYS skip-grep to
+`grep -E ... >/dev/null` and added `-c core.hooksPath=/dev/null` to rev-list; against
+a copy of the f79334b hook, a clone with a risky `remote.origin.uploadpack` plus
+2 MB of risky config was then skipped (the f79334b copy fetched and ran the command),
+and a planted `pre-auto-gc` no longer ran. That cycle left the rev-list WARN open
+(the lazy fetch still reached auto-maintenance) and the two config-steering WARNs
+open.
+
+The second cycle resolved all three of this scan's WARNs on
+hooks/session-start-upstream.sh:
+
+- rev-list WARN (lazy fetch -> auto-maintenance -> `core.fsmonitor`): resolved by
+  adding `--missing=allow-promisor` to the rev-list at line 129. This is the exact
+  remediation the first pass tested: in the crafted promisor clone rev-list errors
+  on the missing HEAD commit instead of fetching it, the `|| exit 0` catches the
+  failure, and the hook stays silent with no maintenance and no command; the count
+  is unchanged in ordinary and blob:none clones.
+- alias-via-helper WARN (a repo alias `remote-<file|git|ssh>` run when the remote
+  resolves to helper form, including through a `remote.*.vcs` key or an insteadOf
+  rewrite): resolved by adding `alias\..*` and `remote\..*\.vcs` to RISKY_KEYS, so a
+  repo carrying such a local key is skipped before the fetch. Adding `git` to
+  GIT_ALLOW_PROTOCOL opened the `git::` helper form, but the `alias\..*` entry closes
+  it along with `file::` and `ssh::`. Verified this scan: the regex matches
+  `alias.remote-file` and `remote.origin.vcs` in local scope, the skip-grep exits 0,
+  and an ordinary `user.name` key does not match.
+- http-steering WARN (a repo's own `http.cookieFile`/`http.saveCookies` overwriting
+  a user file, or `http.proxy`/`remote.*.proxy` routing the fetch and any credential
+  elsewhere): resolved by adding `http\..*` and `remote\..*\.proxy` to RISKY_KEYS.
+  Verified this scan: the regex matches `http.cookiefile`, `http.savecookies`, and
+  `remote.origin.proxy` in local scope and the skip fires. `http\..*` also covers the
+  URL-specific `http.<url>.*` keys that outranked a `-c` override.
+
+Three of this scan's four hook findings are resolved; the mid-review ref-move NOTE is
+the only one still present (not affected by RISKY_KEYS, since zat.env sets no risky
+local key). CLAUDE.md:37 and the test/lint diffs now match the code: the RISKY_KEYS
+comment, the widened lint pin, the `httpcookie` and `aliashelper` `expect_skipped`
+cases, the padded-config case, and the rev-list `--missing=allow-promisor` pin all
+describe the fixed hook, and the stale "refuses remote helpers" claim the alias WARN
+flagged is gone.
 
 ### Coverage
 
-All eight dimensions were reviewed for the seven files at HEAD d400b50; the working tree matched
-HEAD throughout.
+All eight dimensions were reviewed for the four files at HEAD f79334b; the working
+tree matched HEAD throughout.
 
-- Read in full: hooks/session-start-upstream.sh (107 lines), tests/test-session-start-upstream.sh
-  (241), claude/marketplace/.claude-plugin/marketplace.json (39), tests/run-all.sh (67),
-  zat.env-install.sh (514), and CLAUDE.md (85). tests/lint-skills.sh (2,309) was read through its
-  diff since 9702e80: the sync-key pins (1620-1630), the narrowing-key pin (2030-2031), and the
-  session-start and pinned-skills sections (2148-2246), with a check of what the new code runs
-  (fixed `jq -e` programs, digit-only `sed` and `awk` values in one arithmetic test, grep patterns
-  built from the catalog's names); its other lines were not read one by one. Each file's diff
-  since 9702e80 was read. 89e6655's permissions change is the one the 2026-11-13 second post-fix
-  pass read (five carried keys, now at lines 248-291).
-- Read outside the scope to trace findings: the README.md and hooks/README.md diffs; README.md
-  lines 222-226; claude/skills/codereview/SKILL.md lines 242-257, 505-560, and 682;
-  bin/codereview-marker lines 119-200; git-push(1)'s note on `--force-with-lease`; Claude Code
-  2.1.330 binary strings (the two sync keys' schema text, the hook trust skip, the parent-folder
-  trust lookup, the git options Claude Code passes on its own git calls, plugin-root
-  `hooks/hooks.json` and `.mcp.json` loading, headless SessionStart handling,
-  `CLAUDE_CODE_ENTRYPOINT`); key summaries of ~/.claude/settings.json, the trusted paths in
-  ~/.claude.json, and ~/.claude/plugins/installed_plugins.json and known_marketplaces.json;
-  listings of the installed plugin roots under ~/.claude/plugins/cache/zat-env and the first lines
-  of skill-creator's agents/*.md. To check whether a `-p` session runs SessionStart hooks, this scan
-  read the transcript of the `claude -p "/code-review high"` child this review started (89bf857e).
-  That record holds the built-in review's findings, so they reached this scan; its first finding
-  is the WARN's mechanism, which this scan had traced before opening the transcript and then
-  confirmed by probe. Weigh the WARN as not independent of the built-in finder.
-- Probes, writing only to a new scratchpad directory (sec-probe-1201, left in place, with the
-  scripts in scripts-1201): the hook run against scratch clones whose `.git/config` set each of
-  the six cases, plus a clone with no added config; a four-line remediation sketch against four
-  of the cases and a clone one commit behind; a loopback-only HTTP server answering 401 for the
-  credential-helper case, stopped before its command returned. No suite ran, no probe touched the
-  live settings, git config, or plugins, and no network call left 127.0.0.1. The permission
-  system declined two further probes, which were not attempted another way: the installer's
-  settings section (lines 195-434) run on an empty settings.json, and a `core.fsmonitor` case
-  for the hook. The empty-settings NOTE was re-checked by reading.
-- Checked and not findings:
-  - Sync off: Claude Code 2.1.330's schema says only `false` is honored, project
-    `.claude/settings.json` is not read for these keys, and a user-level `false` hides previously
-    synced skills and plugins and moves them to `.trash/`. The installer comment and README match.
-    Live settings hold both keys `false`, and the trash directories date from the install.
-  - The pin is honored: installed_plugins.json records gitCommitSha
-    e4bb5d960d87126ff3b3a8af1a104b7db67560ba for both plugins after the install and update steps.
-    The source is HTTPS to github.com/anthropics/skills, and lint pins one 40-character SHA. The
-    marketplace is a directory source in this repo, so whoever can move the pin can already edit
-    the hooks; GitHub also serves fork-network commits by SHA, but the CLAUDE.md step diffs in a
-    clone of anthropics/skills, where a fork-only SHA does not resolve.
-  - The hook's output: jq `--arg` encodes the branch and upstream names, which as refnames hold
-    no whitespace or ASCII control characters; Claude Code already puts the branch name in its
-    own git status context. The hook prints no remote URL.
-  - The hook leaves bare repositories alone (`--is-inside-work-tree` is false) and repositories
-    owned by another account (safe.directory; Ubuntu's git 1:2.34.1-1ubuntu1.18 carries the
-    CVE-2022-24765 fix). BatchMode makes ssh fail on an unknown or changed host key rather than
-    accept it. The 4-second bound and the 15-second registration timeout are lint-checked.
-  - Every session start contacts each repository's remote, so the remote learns session times and
-    the client address, and an ssh agent offers its keys, as with a manual fetch. README states
-    the fetch, and `git config --global zat.fetchOnStart false` also turns it off, since the hook
-    reads every config scope.
-  - The test suite sets HOME and GIT_CONFIG_NOSYSTEM, uses local remotes, `.invalid` hosts, and
-    fake ssh scripts, and makes no network call. tests/run-all.sh only adds the suite.
-  - Live settings: `autoMode.classifyAllShell` is true; the gate is registered for `Bash|Monitor`
-    and `PowerShell` with no `if` and no `onFailure` (accepted risk); the deny list holds the six
-    managed entries; the SessionStart entry matches `startup|resume`.
-- Not verified: whether `claude -p` sessions run SessionStart hooks (inferred from the binary's
-  headless handling; a silent run leaves no record); whether Claude Code loads skill-creator's
-  agents/*.md, which have no frontmatter, as subagents; `core.fsmonitor` and `core.gitProxy`
-  through the hook; the remediation sketch against the credential-helper case; Windows and macOS.
+- Read in full: hooks/session-start-upstream.sh (140 lines) and
+  tests/test-session-start-upstream.sh (324 lines). CLAUDE.md was read for the
+  diff since 5e6bfb8 (the hook-contract bullet at line 37 and the pinned-skills
+  paragraph at line 79) plus the surrounding scope section. tests/lint-skills.sh
+  was read for its diff since 5e6bfb8 (the session-start assertions added at the
+  "Session-start upstream check" section, lines ~2151-2205), not line by line; the
+  new assertions are `has`/`grep -qxF`/`sed`/`awk` string checks over the hook and
+  installer text with no execution of repository content.
+- Probes, writing only to a new scratchpad directory (sec-probe-f79, with the
+  scripts in scripts-f79), all local and offline: scratch promisor clones that
+  reproduced the new WARN (pre-auto-gc ran via the line-119 lazy fetch, in
+  `.git/hooks` and under a repo-set `core.hooksPath`; trace2 confirmed the
+  rev-list -> fetch -> maintenance -> hook chain); a candidate-fix check (`-c
+  core.hooksPath=/dev/null` suppresses the hook, `--missing=allow-any` breaks the
+  count); and clones setting each of the six resolved cases plus `core.gitProxy`,
+  confirming no command ran. `core.fsmonitor` in a repo's own config was checked
+  and does not run (the hook touches no index/worktree state). No suite ran, no
+  probe touched the live settings, git config, or plugins, and no probe made a
+  network call off 127.0.0.1.
+- Tried and not reproduced (so not a finding): a bundled local remote with
+  `uploadpack.packObjectsHook` set and a relative `remote.origin.url`, to exec a
+  server-side command via the fetch. git-upload-pack ran on the bundled remote but
+  did not invoke the hook for the trivial pack, so no execution was demonstrated.
+- Not verified: Windows and macOS behavior; whether a non-trivial fetch would
+  invoke `uploadpack.packObjectsHook` on a bundled remote; the live `-p`-session
+  fetch-during-review timing (inferred from the d400b50 review's observation that
+  `-p` sessions run the hook). A credential/TLS-interception probe was started and
+  withheld by a safety classifier; it was not reconstructed, and the
+  credential-helper case is covered by the RISKY_KEYS skip and its existing test.
 
-Git history checked for secrets: `git log -p --text --follow -3 --` for each of the seven files
-(CLAUDE.md: d400b50, 9c4cf72, 3bc1f1f; marketplace.json: d400b50; session-start-upstream.sh:
-9c4cf72; lint: d400b50, 9c4cf72, 45e9dc8; run-all.sh: 9c4cf72, 93127a9, f432dec;
-test-session-start-upstream.sh: 9c4cf72; the installer: d400b50, 9c4cf72, 45e9dc8), plus `git log
--p --text 9702e80..HEAD` for the seven, pattern-scanned for OpenAI, Anthropic, Google, GitHub,
-GitLab, AWS, Slack, Hugging Face, npm, and Tailscale keys, private-key headers, and generic key,
-token, secret, and password assignments. No hits. None of the seven files carries a `diff` or
-`binary` attribute. PII: none in the seven files; the test suite's only address is
-test@example.invalid.
+Git history checked for secrets: `git log -p --text 5e6bfb8..HEAD` for the four
+files and `git log -p --text --follow -3` for hooks/session-start-upstream.sh,
+pattern-scanned for OpenAI, Google, GitHub, AWS, Slack, and Tailscale keys,
+private-key headers, and generic key/token/secret/password assignments. No hits.
+None of the four files carries a `diff` or `binary` attribute. PII: none in the
+four files; the test suite's only address is test@example.invalid.
 
 No marker was written. zat.env's tree was not changed apart from this file.
+
+Post-fix pass: all eight dimensions for the four files as they stand in the
+working tree.
+
+- Read in full: hooks/session-start-upstream.sh (144 lines). Read for the /codefix
+  diff and its context: CLAUDE.md:37, tests/lint-skills.sh (the session-start
+  section, lines 2148-2227, and the `has` helper), and
+  tests/test-session-start-upstream.sh (setup, lines 1-80, and the repo-config
+  section, lines 196-265). The test keeps its `--global` writes in a mktemp HOME
+  removed by a trap.
+- Probes, writing only to new scratchpad directories (sec-probe-postfix, with
+  the scripts in scripts-postfix), all local: promisor clones for `pre-auto-gc`
+  and `core.fsmonitor`, with a trace2 log; the padded-config skip; helper-form
+  URLs, `remote.origin.vcs`, and an insteadOf rewrite, each with a repo alias; a
+  dumb-HTTP server on 127.0.0.1 setting one cookie, with the repo's cookieFile at
+  a scratch `~/.bashrc`; a 127.0.0.1 proxy answering 401, with a fake global
+  credential helper and a fake token; urlmatch precedence; and a scratch copy of
+  the hook carrying the remediations above. No suite ran, no probe touched the
+  live settings, git config, or HOME, and no probe made a network call off
+  127.0.0.1.
+- Second /codefix cycle: confirmed offline, in a scratch repo under a scratch HOME
+  with `GIT_CONFIG_NOSYSTEM=1`, that the widened RISKY_KEYS regex matches
+  `alias.remote-file`, `remote.origin.vcs`, `remote.origin.proxy`, `http.cookiefile`,
+  and `http.savecookies` in local scope while an ordinary `user.name` key does not,
+  so the skip-grep exits 0 and the repo is skipped before any fetch. The rev-list
+  `--missing=allow-promisor` change is the remediation the first pass already drove
+  in a crafted promisor clone. No command ran and nothing was fetched.
+- Not verified: the https credential leg (no TLS interception was attempted);
+  Windows and macOS; git after 2.34.1, which adds more repo-chosen network
+  settings (for example `http.curloptResolve`, covered by the `http\..*`
+  remediation).
+- Considered, not a finding: the branch and upstream names reach Claude through
+  additionalContext, and a crafted folder or a clone's remote chooses them, but
+  the same folder or clone supplies a CLAUDE.md, a wider channel.
+
+Git history checked for secrets in the post-fix pass: no commits since f79334b;
+the uncommitted diff of the four files was pattern-scanned with the patterns
+above, with no hits. None of the four files carries a `diff` or `binary`
+attribute.
 
 ### Accepted Risks
 
@@ -521,11 +481,11 @@ No marker was written. zat.env's tree was not changed apart from this file.
   above); /codereview external has no such check.
 
 ---
-*Prior review (2026-11-13, scope: paths, at 9702e80): CLAUDE.md, claude/global-claude.md,
-tests/lint-skills.sh, and zat.env-install.sh; 0 BLOCK / 0 WARN / 34 NOTE, no secrets. It resolved
-the global-claude.md:108 bind-rule WARN, found that the installer's permissions rebuild dropped the
-user's narrowing keys (a WARN two post-fix passes confirmed fixed), and added four NOTEs: the
-networking.md bind fallback, the `.env` wording, the excludesfile replacement, and an empty
-settings.json.*
+*Prior review (2026-12-01, scope: paths, at d400b50): CLAUDE.md, the marketplace catalog,
+hooks/session-start-upstream.sh, tests/lint-skills.sh, tests/run-all.sh,
+tests/test-session-start-upstream.sh, and zat.env-install.sh, for 45e9dc8..d400b50; 0 BLOCK / 1 WARN
+/ 36 NOTE, no secrets. It filed the WARN that f79334b resolved (the session-start fetch ran commands
+the repo's own config named) and the CLAUDE.md:79 pin-diff NOTE f79334b also resolved, plus the
+mid-review ref-move NOTE carried here.*
 
-<!-- SECURITY_META: {"date":"2026-12-01","commit":"d400b50b6abaaff76aadf6190cd7c08fa6970809","scope":"paths","scanned_files":["CLAUDE.md","claude/marketplace/.claude-plugin/marketplace.json","hooks/session-start-upstream.sh","tests/lint-skills.sh","tests/run-all.sh","tests/test-session-start-upstream.sh","zat.env-install.sh"],"block":0,"warn":1,"note":36} -->
+<!-- SECURITY_META: {"date":"2026-12-01","commit":"f79334bc940094e2281452acbf0f097aeafe9666","scope":"paths","scanned_files":["CLAUDE.md","hooks/session-start-upstream.sh","tests/lint-skills.sh","tests/test-session-start-upstream.sh"],"block":0,"warn":0,"note":35} -->

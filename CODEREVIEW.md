@@ -1,42 +1,38 @@
-## Review — 2026-12-01 (commit: d400b50)
+## Review — 2026-12-01 (commit: f79334b)
 
-**Summary:** Refresh review of 45e9dc8 (install turns off claude.ai skill and plugin sync when unset), 9c4cf72 (new SessionStart hook `hooks/session-start-upstream.sh` warns when the clone is behind its upstream, with installer registration, docs, lint, and a test suite), and d400b50 (`claude/marketplace/` installs Anthropic's docx, pdf, pptx, xlsx, and skill-creator skills from one pinned commit of anthropics/skills). The focus set (files changed since 9702e80, working tree included) covered every file in the push; there was no already-reviewed set.
-- **Findings.** No BLOCK. One WARN, held for a user decision: the session-start fetch runs commands that the session repo's own `.git/config` names (inline NOTE, also claude-code, confirmed by /security with six probes). Six new NOTEs.
-- **Mixed concerns.** None. Each commit changes one thing with its docs, lint, and tests; d400b50 builds on 45e9dc8 (sync off removes the synced copies the marketplace replaces).
-- **Verified.** A fresh `claude -p` session on this machine loads exactly `document-skills:{docx,pdf,pptx,xlsx}` and `skill-creator:skill-creator` from the zat-env plugins, so the git-subdir form and skill list keep the set to five as CLAUDE.md says. The same session ran the SessionStart hook (`hook_started SessionStart:startup`), so `-p` sessions run it.
-- **Security.** /security scanned the 7 surface files changed since 9702e80: 0 BLOCK, 1 WARN, 36 NOTE. No secrets. SECURITY.md is updated and uncommitted.
-- **Tests.** tests/run-all.sh: 1285/1285 across 7 suites. No fix cycle ran, so no re-run.
-- **Commit before pushing.** SECURITY.md and CODEREVIEW.md are uncommitted, and the gate refuses a push while tracked files have uncommitted changes.
+**Summary:** Refresh review of f79334b (the session-start hook skips repos whose own config would run a command on fetch, refuses transports outside an allowlist, bounds the fetch by wall time, and gives plink `-batch`; CLAUDE.md's pre-bump check widened to the document-skills plugin root). The focus set (7 files changed since d400b50) covered the whole push; there was no already-reviewed set.
+- **Findings.** No BLOCK. Six WARNs over two /codefix cycles, all fixed: three from the first pass (a padded config bypassed the skip; rev-list ran the repo's git hooks through a partial clone's lazy fetch; the transport allowlist refused `git://` and remote helpers while the docs said only `ext::` and `fd::`), and three from the cycle-1 /security re-check (rev-list's lazy fetch still ran the repo's `core.fsmonitor` through auto-maintenance; a helper-form URL ran a repo alias; repo `http.*` and per-remote proxy keys could overwrite a file or send a credential to a host the repo chose). Four new NOTEs.
+- **Trade made by the fixes.** RISKY_KEYS now also lists `alias.*`, `http.*`, `remote.*.vcs`, and `remote.*.proxy`, so a repo with its own aliases or http settings (`http.postBuffer`, a per-repo `sslVerify`) gets no behind warning. This extends the same trade the user chose for a per-repo `core.sshCommand`, and README, hooks/README, and CLAUDE.md state it.
+- **Security.** /security scanned the 4 surface files changed since d400b50 (1 WARN), then re-checked after each fix cycle (3 WARN after cycle 1, 0 after cycle 2). Final: 0 BLOCK / 0 WARN / 35 NOTE. No secrets. The d400b50 WARN (repo config running commands on fetch) and the CLAUDE.md:79 pin-move NOTE are resolved.
+- **Tests.** tests/run-all.sh: 1302/1302 baseline, 1304/1304 after cycle 1, 1306/1306 after cycle 2 (new lint pins plus padded-config, alias-through-`file::`, and `http.cookieFile` tests).
+- **Commit before pushing.** The fixes, SECURITY.md, and CODEREVIEW.md are uncommitted, and the gate refuses a push while tracked files have uncommitted changes.
 
 **External reviewers:**
 None configured.
 
 **Built-in review:**
-`/code-review high`: 6 findings, 5 kept after Step 6 (the repo-config execution finding merged with the WARN; plink, GIT_ASKPASS, the tick-count bound, and the unverified plugin-step exit codes kept as NOTEs; the em-dash finding on CLAUDE.md dropped as a writing-convention finding).
+`/code-review high`: 4 findings, 4 kept after Step 6 (the padded-config bypass and the transport allowlist merged with inline WARNs; plink and the global alternateRefsCommand override kept as NOTEs).
 
 ### Findings
 
-[WARN] hooks/session-start-upstream.sh:53-70 — (also claude-code, also security) The hook fetches in whatever repo a session starts in, before anyone types, and the fetch obeys that repo's `.git/config`. `core.hooksPath=/dev/null` stops git hooks only. /security confirmed in scratch clones that `remote.origin.uploadpack`, `core.sshCommand` (lines 55 and 61 read and export it on purpose), an `ext::` URL with `protocol.ext.allow`, an `insteadOf` rewrite to `ext::`, `core.alternateRefsCommand`, and `credential.helper` each ran a command while the hook printed nothing and exited 0. The path in is a folder whose `.git` did not come from a clone (tarball, zip, synced folder) under an already trusted parent such as `~/src`, where Claude Code shows no trust dialog. A trusted folder's `.claude/settings.json` hooks can also run commands, but the trust dialog lists those and never mentions `.git/config`. `tests/lint-skills.sh:2151` ("free of the repo's own code") and `README.md:226` ("nothing else") overstate the guard.
-  Evidence: `git -c core.hooksPath=/dev/null fetch ... "${remote}" "${merge}"` with `GIT_SSH_COMMAND="${ssh_cmd} -o BatchMode=yes ..."`, where `ssh_cmd` may come from repo-local `core.sshCommand`.
-  Suggested fix: For the fetch, export `GIT_ALLOW_PROTOCOL=file:http:https:ssh` and pass `-c core.alternateRefsCommand=`. Then choose how to treat the keys with legitimate per-repo uses: either read `core.sshCommand` from global and system config only and pass `--upload-pack=git-upload-pack` (a per-repo deploy-key `core.sshCommand` or custom `uploadpack` then makes the fetch fail, and the hook goes silent in that repo), or skip the fetch when repo-local config sets `core.sshCommand`, `remote.*.uploadpack`, or any `credential.*` key, or accept the risk. Correct the lint comment and README sentence to match. Requires a user decision; not for /codefix. The choice is how much per-repo `core.sshCommand`, `uploadpack`, and credential-helper coverage to give up for the guard; the hook's use of `core.sshCommand` is deliberate, lint-pinned, and tested.
+[NOTE] hooks/session-start-upstream.sh:86 — (also claude-code) The plink case matches "plink" anywhere in the ssh command string, so an OpenSSH command with `plink` in a path or option (`-i ~/.ssh/id_plinkhost`, a home dir like `/home/splinky`) gets `-batch`, which OpenSSH reads as `-b atch`; the fetch fails and the hook is silently off. Git identifies plink by the basename of the first word. `putty` (also plink-style) is not matched. Confidence: high on the mechanism, low on frequency.
+  Suggested fix: Optional. Match the first word's basename against `plink`/`tortoiseplink` (with or without `.exe`), case-insensitively.
+
+[NOTE] hooks/session-start-upstream.sh:98 — (claude-code) `-c core.alternateRefsCommand=` also clears a value from the user's global config, while the hook comment (line 58-59) and hooks/README.md ("The same keys in your global config still apply") say global settings still apply. Repo-scope values are already skipped by RISKY_KEYS, so the override only ever changes the user's own setting. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Drop the override, or name the exception in the docs.
+
+[NOTE] tests/test-session-start-upstream.sh:195-256 — The new section tests `core.sshCommand`, `uploadpack`, `credential.helper`, includes, and worktree config, but not `core.gitProxy` or `core.alternateRefsCommand` (lint pins only the regex text), nor a direct `ext::` remote URL with `protocol.ext.allow` (only the `insteadOf` rewrite). /security drove all of these by hand and none ran. Confidence: high on the gap, low on risk.
+  Suggested fix: Optional. Add `expect_skipped` cases for the two keys and a direct `ext::` URL case.
+
+[NOTE] f79334b — Mixed concerns, informational. Besides the repo-config skip, the commit carries the wall-time bound, plink `-batch`, the askpass doc, and the CLAUDE.md pre-bump check for the marketplace. The message names each as folded in from the d400b50 review, and each is small, so splitting would cost more than it gives.
+
+Carried forward from the 2026-12-01 review of d400b50, still present, not re-checked this run:
 
 [NOTE] hooks/session-start-upstream.sh:67-70, claude/skills/codereview/SKILL.md (Step 5.6) — (also security) `claude -p` sessions run SessionStart hooks (confirmed above), so the `claude -p "/code-review high"` child that /codereview launches after Step 3 fetches the upstream mid-review. If the upstream moved since session start, `origin/main` moves between Step 2 and Step 8, and the marker covers a different diff than the one reviewed. A plain push would then be refused as non-fast-forward; /security adds that a `--force-with-lease` push without an expected value would discard the commits that arrived. Confidence: high on the mechanism, low on frequency.
   Suggested fix: Optional. Skip the fetch in non-interactive sessions, or give the hook an environment opt-out that /codereview sets when it launches the child.
 
-[NOTE] hooks/session-start-upstream.sh:53-62 — (claude-code) When `core.sshCommand` or `GIT_SSH_COMMAND` names plink or tortoiseplink, the hook still appends `-o BatchMode=yes -o ConnectTimeout=4`, which plink rejects, so every fetch fails and the check is silently off. The comment says plink is left alone, which holds only for `GIT_SSH`. Confidence: high on the mechanism; the effect is a silent no-op.
-  Suggested fix: Append the OpenSSH options only when the command's first word has basename `ssh` or `ssh.exe`.
-
-[NOTE] hooks/session-start-upstream.sh:63 — (claude-code) `GIT_ASKPASS=true` replaces any `GIT_ASKPASS` or `core.askPass` that supplies a token without prompting, so an HTTPS remote that relies on one fails and the hook stays silent. Deliberate per the comment (an editor's terminal sets `GIT_ASKPASS`), and credential helpers still work, but README's "stored credentials still work" does not mention it. Confidence: high on the mechanism, low on frequency.
-  Suggested fix: Optional. Document the limitation, or keep a non-editor askpass.
-
-[NOTE] hooks/session-start-upstream.sh:74-83 — (also claude-code) The bound counts 40 iterations of `sleep 0.1` plus `kill -0`, not elapsed time, so the wait runs past 4 s, slightly on Linux and more on Git Bash where each fork costs tens of milliseconds. README and lint state "at most 4 seconds". Confidence: high on the mechanism, low on impact (the registration timeout is 15 s).
-  Suggested fix: Optional. Compare against a start time taken before the fetch.
-
 [NOTE] zat.env-install.sh:449-462 — (claude-code) The chain assumes `claude plugin marketplace add` and `claude plugin install` exit 0 when the marketplace or plugin is already present. If either exits non-zero when current, every re-run warns "offline, or GitHub unreachable?" and skips the `plugin update` that moves installed plugins to a new pin. The commit message says each step is a no-op when current; this review could not confirm it (an isolated two-run probe was declined by the permission system), and the installed plugins show a single install time. Confidence: low.
   Suggested fix: Run the installer twice and check that no WARNING appears; if one does, run `update` even when `install` fails.
-
-[NOTE] CLAUDE.md:79 — (security) The documented check before moving the pin diffs only the five skill folders, but document-skills is rooted at `skills/`, and Claude Code loads a plugin root's `hooks/hooks.json` and `.mcp.json` whatever the skill list says. At the current pin that root holds only skill folders. Confidence: medium.
-  Suggested fix: Add `skills/hooks skills/.mcp.json skills/.claude-plugin` (or the whole `skills/` top level) to the pre-bump diff.
 
 Carried forward from the 2026-11-13 review of 9702e80, still present, not re-checked this run:
 
@@ -427,7 +423,15 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 
 ### Fixes Applied
 
-None.
+Cycle 1:
+- [WARN] hooks/session-start-upstream.sh:63 — (also claude-code) The skip check uses `grep -E ... >/dev/null` instead of `grep -qE`, so grep reads all of its input and a padded config can no longer make the writer die of SIGPIPE under pipefail. Lint pin updated; test added (risky key followed by 2 MB of risky config).
+- [WARN] hooks/session-start-upstream.sh:119 — (security) rev-list runs with `-c core.hooksPath=/dev/null`. Lint pin added.
+- [WARN] hooks/session-start-upstream.sh:94 — (also claude-code) `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`; the hook comment, README.md, hooks/README.md, and CLAUDE.md say every other transport, remote helpers included, is refused and such a repo gets no warning.
+
+Cycle 2:
+- [WARN] hooks/session-start-upstream.sh:129 — (security) rev-list adds `--missing=allow-promisor`, so in a partial clone missing HEAD it fails instead of fetching and running maintenance (and the repo's `core.fsmonitor`). Lint pin updated.
+- [WARN] hooks/session-start-upstream.sh:39 — (security) RISKY_KEYS adds `alias\..*` and `remote\..*\.vcs`, closing the helper-form URL route to a repo alias. Lint pin, test (`alias.remote-file` through a `file::` URL), and docs updated.
+- [WARN] hooks/session-start-upstream.sh:39 — (security) RISKY_KEYS adds `http\..*` and `remote\..*\.proxy`. Test (`http.cookieFile` with `http.saveCookies`) and docs updated.
 
 ### Accepted Risks
 
@@ -444,6 +448,6 @@ None.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-11-13, commit 9702e80): Refresh review of 3bc1f1f (per-model effort seed) and 9702e80 (Tailscale bind guidance moved to networking.md); 0 BLOCK / 0 WARN / 115 NOTE after two /codefix cycles fixed three WARNs (the fail-open Tailscale bind, and the installer dropping the user's narrowing permission keys), and resolved both WARNs held by the review before it.*
+*Prior review (2026-12-01, commit d400b50): Refresh review of 45e9dc8 (claude.ai sync off), 9c4cf72 (session-start upstream hook), and d400b50 (pinned Anthropic skills marketplace); 0 BLOCK / 1 WARN / 122 NOTE. The WARN (the session-start fetch running commands the repo's own config names) was held for a user decision; f79334b implements the chosen skip.*
 
-<!-- REVIEW_META: {"date":"2026-12-01","commit":"d400b50","reviewed_up_to":"d400b50b6abaaff76aadf6190cd7c08fa6970809","base":"origin/main","tier":"refresh","block":0,"warn":1,"note":122} -->
+<!-- REVIEW_META: {"date":"2026-12-01","commit":"f79334b","reviewed_up_to":"f79334bc940094e2281452acbf0f097aeafe9666","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":122} -->
