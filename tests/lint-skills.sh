@@ -2202,8 +2202,11 @@ has_line() {
 has_line "${UP_HOOK}" "upstream hook: skips a repo whose local or worktree config sets a risky key, matched in bash" <<'EOF'
   0) case $'\n'"${risky}" in *$'\n'local$'\t'*|*$'\n'worktree$'\t'*) exit 0 ;; esac ;;
 EOF
-hasnt "${UP_HOOK}" '\|[[:space:]]*grep' \
-  "upstream hook: no pipe to grep (under pipefail a grep that stops at its first match kills the writer, and the skip reads no match)"
+hasnt "${UP_HOOK}" '\|&?[[:space:]]*(command[[:space:]]+)?[[:alpha:]]*grep([^[:alnum:]_]|$)|\|&?[[:space:]]*rg([^[:alnum:]_]|$)' \
+  "upstream hook: no pipe to any grep (under pipefail a grep that stops at its first match kills the writer, and the skip reads no match)"
+has_line "${REPO_DIR}/tests/test-session-start-upstream.sh" "upstream hook suite: clears every variable that points git at another global config, so its --global writes stay in the scratch HOME" <<'EOF'
+unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+EOF
 has "${UP_HOOK}" '^  \*\) exit 0 ;;$' \
   "upstream hook: a failed config read skips the repo rather than fetch unchecked"
 has "${UP_HOOK}" '^export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh$' \

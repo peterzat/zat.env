@@ -116,9 +116,9 @@ Runs `hooks/session-start-upstream.sh` against clones of local repos in a temp d
 | `url.*.insteadOf` rewrite to `ext::`, with `protocol.allow=always` in the repo | Silent; the command does not run |
 | Remote section named `--upload-pack=<cmd>` | Skipped (no fetch, no command, no warning) |
 | `branch.main.merge` or a legacy `.git/remotes` remote name set to `--upload-pack=<cmd>` | The command does not run; a copy of the hook without `--end-of-options` runs it (control) |
-| Partial clone whose own config names a promisor starting with `-` (`extensions.partialClone`, `remote.<name>.promisor`, `remote.<name>.partialclonefilter`), also padded past a pipe buffer with a `grep -q` wrapper first on PATH | Skipped |
+| Partial clone whose own config names a promisor starting with `-` (`extensions.partialClone`, `remote.<name>.promisor`, `remote.<name>.partialclonefilter`); also, with a `grep -q` wrapper first on PATH, an option-shaped `extensions.partialClone` or promisor remote followed by 2 MB that only the same arm of the skip matches | Skipped |
 | Partial clone with ordinary promisor names | Still warns |
-| Partial clone whose fetch lazy-fetches a commit, with `core.fsmonitor` and low gc thresholds | On a copy without `GIT_NO_LAZY_FETCH`, still warns and runs no maintenance or `core.fsmonitor` command; a copy also without the fetch's `-c` settings runs it (control) |
+| Partial clone whose fetch lazy-fetches a commit, with `core.fsmonitor` and low gc thresholds | On a copy without `GIT_NO_LAZY_FETCH`, still warns, runs no `core.fsmonitor` command, and runs no gc (the fetch's packs are not repacked into one); a copy also without the fetch's `-c` settings runs both (control) |
 | SSH remote that never answers | Silent, cut off at the 4-second bound |
 | Global `core.sshCommand` or `GIT_SSH_COMMAND` set | Kept, with `-o BatchMode=yes` added |
 | plink as the ssh command | `-batch` added, not ssh's `-o` options |

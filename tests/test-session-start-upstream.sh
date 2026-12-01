@@ -24,11 +24,12 @@ set -uo pipefail
 #   - an option-shaped merge value or legacy .git/remotes name
 #     (--upload-pack=<cmd>) runs nothing; a remote section so named is skipped
 #   - a partial clone whose own config names a promisor starting with "-"
-#     is skipped, padded or not; a partial clone with ordinary names still
-#     warns, and its lazy fetch runs no maintenance or core.fsmonitor command
+#     is skipped, padded or not (each arm of the skip on its own); a partial
+#     clone with ordinary names still warns, and its lazy fetch runs no gc
+#     and no core.fsmonitor command
 #   - controls: copies of the hook without --end-of-options, or without the
-#     lazy-fetch guards, run the command, so those cases reach the code they
-#     test
+#     lazy-fetch guards, run the command (and gc), so those cases reach the
+#     code they test
 #   - with no payload, the hook works from its own directory
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,13 +47,17 @@ trap 'rm -rf "${T}"' EXIT
 cd "${T}" || exit 1
 
 # Keep the user's git config out: a global core.hooksPath, sshCommand, or
-# alias would change what the hook sees.
+# alias would change what the hook sees. The suite also sets and unsets
+# global keys, so every variable that can point git at another global config
+# (or add settings to every call) is cleared; otherwise those writes would
+# land in the user's real config.
 export HOME="${T}/home"
 mkdir -p "${HOME}"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 unset GIT_SSH_COMMAND GIT_SSH GIT_DIR GIT_WORK_TREE
+unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
 # new_pair <name>: an upstream repo <name>-up with one commit, and a clone
 # <name> tracking its main. Prints the clone's path.
@@ -82,9 +87,11 @@ run_hook() {
 
 # hook_without <name> <text>...: write ${T}/<name>.sh, a copy of the hook with
 # each <text> removed. A case run against it is a control: it shows the case
-# reaches the code a guard protects, so the case cannot pass vacuously. Fails
-# when a <text> is not in the hook, so a reworded guard cannot turn the copy
-# into the hook itself.
+# reaches the code a guard protects, so the case cannot pass vacuously. When a
+# <text> is not in the hook it fails, names the text, and writes no copy, so a
+# reworded guard cannot turn the copy into the hook itself; each case that
+# runs a copy checks for it first (has_copy) and is skipped without one, so
+# that failure is the only one reported.
 hook_without() {
   local name="$1" body t
   shift
@@ -92,11 +99,15 @@ hook_without() {
   for t in "$@"; do
     if [[ "${body}" != *"${t}"* ]]; then
       fail "hook_without ${name}: '${t}' is not in the hook"
+      return 1
     fi
     body="${body//"${t}"/}"
   done
   printf '%s\n' "${body}" > "${T}/${name}.sh"
 }
+
+# has_copy <name>: hook_without wrote ${T}/<name>.sh.
+has_copy() { [[ -f "${T}/$1.sh" ]]; }
 
 # expect_silent <label>: the last run printed nothing and exited 0.
 expect_silent() {
@@ -308,9 +319,14 @@ expect_skipped "${c}" "${T}/httpcookie.ran" "repo's own http.cookieFile and http
 # (100 KB did not trip it), and one argument is capped near 128 KB, so the
 # padding goes into the file directly. Each padded case runs twice: with the
 # PATH grep, and with a grep that stops at its first match (`grep -q`) first
-# on PATH.
+# on PATH. The wrapper calls the grep file on PATH (type -P): a grep function
+# or alias resolves to the bare name, and the wrapper would call itself.
 mkdir -p "${T}/qgrep"
-printf '#!/bin/sh\nexec "%s" -q "$@"\n' "$(command -v grep)" > "${T}/qgrep/grep"
+real_grep="$(type -P grep)"
+if [[ -z "${real_grep}" ]]; then
+  fail "a grep executable is on PATH (the grep -q wrapper calls it)"
+fi
+printf '#!/bin/sh\nexec "%s" -q "$@"\n' "${real_grep}" > "${T}/qgrep/grep"
 chmod +x "${T}/qgrep/grep"
 PAD="$(head -c 2000000 /dev/zero | tr '\0' x)"
 for g in path qgrep; do
@@ -381,6 +397,7 @@ option_case() {
   PATH="${T}/optbin:${PATH}" run_hook "${c}"
   if [[ ! -e "${T}/$1.ran" ]]; then pass "$2: no command runs"; else fail "$2: no command runs"; fi
   rm -f "${T}/$1.ran"
+  has_copy no-eoo || return 0
   c=$("setup_$1" "$1-control")
   PATH="${T}/optbin:${PATH}" run_hook "${c}" "${T}/no-eoo.sh"
   if [[ -e "${T}/$1.ran" ]]; then
@@ -448,12 +465,20 @@ for v in partialclone promisor partialclonefilter; do
 done
 # The promisor scan, padded past a pipe buffer, with grep -q first on PATH
 # (see the padded RISKY_KEYS case). GIT_NO_LAZY_FETCH alone would stop the
-# command, so the check that counts is no fetch and no warning.
-c=$(new_partial pcpadded)
-git -C "${c}" config extensions.partialClone "--upload-pack=touch ${T}/pcpadded.ran; git-upload-pack"
+# command, so the check that counts is no fetch and no warning. Each case
+# reaches one arm of the skip: the padding after the option-shaped value is
+# config the scan reports that only that arm matches (a second, ordinary
+# extensions.partialClone value; a second dash-named remote).
+c=$(new_partial pcpadext)
+git -C "${c}" config extensions.partialClone "--upload-pack=touch ${T}/pcpadext.ran; git-upload-pack"
+printf '[extensions]\n\tpartialClone = %s\n' "${PAD}" >> "${c}/.git/config"
+PATH="${T}/qgrep:${PATH}" expect_skipped "${c}" "${T}/pcpadext.ran" \
+  "option-shaped extensions.partialClone followed by a 2 MB value, grep -q first on PATH: skipped"
+c=$(new_partial pcpadremote)
+git -C "${c}" config "remote.--upload-pack=touch ${T}/pcpadremote.ran; git-upload-pack.promisor" true
 printf '[remote "-pad"]\n\turl = %s\n' "${PAD}" >> "${c}/.git/config"
-PATH="${T}/qgrep:${PATH}" expect_skipped "${c}" "${T}/pcpadded.ran" \
-  "option-shaped promisor name followed by 2 MB of dash-named remote config, grep -q first on PATH: skipped"
+PATH="${T}/qgrep:${PATH}" expect_skipped "${c}" "${T}/pcpadremote.ran" \
+  "option-shaped promisor remote followed by 2 MB of dash-named remote config, grep -q first on PATH: skipped"
 
 # A partial clone's lazy fetch runs in a child git that --no-auto-maintenance
 # does not reach; the fetch's -c settings do. origin/main points at a commit
@@ -485,25 +510,51 @@ new_lazy() {
 }
 printf '#!/bin/sh\ntouch "%s/fsmonitor.ran"\nexit 1\n' "${T}" > "${T}/fsmonitor-cmd"
 chmod +x "${T}/fsmonitor-cmd"
+# pack_count <clone>: the clone's packs. A partial clone keeps each fetch as
+# its own pack, and gc repacks them into one, so a count that grew across the
+# hook means gc did not run.
+pack_count() {
+  local p n=0
+  for p in "$1"/.git/objects/pack/*.pack; do [[ -e "${p}" ]] && n=$((n + 1)); done
+  printf '%s' "${n}"
+}
 NO_LAZY='export GIT_NO_LAZY_FETCH=1'
 MAINT_OFF='-c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false '
 hook_without no-lazy "${NO_LAZY}"
 hook_without no-lazy-no-maint "${NO_LAZY}" "${MAINT_OFF}"
-c=$(new_lazy lazymaint)
-run_hook "${c}" "${T}/no-lazy.sh"
-expect_warning "1 commit behind origin/main" "partial clone whose fetch lazy-fetches: still warns"
-if [[ ! -e "${T}/fsmonitor.ran" ]]; then
-  pass "partial clone's lazy fetch runs no maintenance or core.fsmonitor command"
-else
-  fail "partial clone's lazy fetch runs no maintenance or core.fsmonitor command"
+if has_copy no-lazy; then
+  c=$(new_lazy lazymaint)
+  before=$(pack_count "${c}")
+  run_hook "${c}" "${T}/no-lazy.sh"
+  after=$(pack_count "${c}")
+  expect_warning "1 commit behind origin/main" "partial clone whose fetch lazy-fetches: still warns"
+  if [[ ! -e "${T}/fsmonitor.ran" ]]; then
+    pass "partial clone's lazy fetch runs no core.fsmonitor command"
+  else
+    fail "partial clone's lazy fetch runs no core.fsmonitor command"
+  fi
+  if (( after > before )); then
+    pass "partial clone's lazy fetch runs no gc (${before} packs before, ${after} after)"
+  else
+    fail "partial clone's lazy fetch runs no gc (${before} packs before, ${after} after)"
+  fi
 fi
 rm -f "${T}/fsmonitor.ran"
-c=$(new_lazy lazymaint-control)
-run_hook "${c}" "${T}/no-lazy-no-maint.sh"
-if [[ -e "${T}/fsmonitor.ran" ]]; then
-  pass "partial clone's lazy fetch: control without the -c settings runs core.fsmonitor"
-else
-  fail "partial clone's lazy fetch: control without the -c settings runs core.fsmonitor (the case no longer reaches maintenance)"
+if has_copy no-lazy-no-maint; then
+  c=$(new_lazy lazymaint-control)
+  before=$(pack_count "${c}")
+  run_hook "${c}" "${T}/no-lazy-no-maint.sh"
+  after=$(pack_count "${c}")
+  if [[ -e "${T}/fsmonitor.ran" ]]; then
+    pass "partial clone's lazy fetch: control without the -c settings runs core.fsmonitor"
+  else
+    fail "partial clone's lazy fetch: control without the -c settings runs core.fsmonitor (the case no longer reaches maintenance)"
+  fi
+  if (( after <= before )); then
+    pass "partial clone's lazy fetch: control without the -c settings runs gc (${before} packs before, ${after} after)"
+  else
+    fail "partial clone's lazy fetch: control without the -c settings runs gc (${before} packs before, ${after} after; the case no longer reaches gc)"
+  fi
 fi
 
 c=$(new_pair extrewrite)
