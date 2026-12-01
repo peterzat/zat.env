@@ -150,13 +150,21 @@ folder unpacked from someone else's archive brings its own `.git`, and Claude
 Code asks no trust question under a parent folder already trusted, so a session
 started there would run that command unasked. The hook therefore skips any repo
 whose local or worktree config, includes followed, sets `core.sshCommand`,
-`core.gitProxy`, `core.alternateRefsCommand`, `remote.<name>.uploadpack`, or a
-credential helper. Such a repo gets no warning; a deploy key set in one repo's
-own `core.sshCommand` is the common legitimate case. The same keys in your
+`core.gitProxy`, `core.alternateRefsCommand`, `remote.<name>.uploadpack`,
+`remote.<name>.vcs`, `remote.<name>.proxy`, a credential helper, any alias, or
+any `http.*` setting. Aliases are on the list because a helper-form URL
+(`file::`, `git::`, `ssh::`) makes git run `git remote-<name>`, which falls
+back to a repo alias; `http.*` and a per-remote proxy because they can make the
+fetch overwrite a file (`http.cookieFile` with `http.saveCookies`) or send a
+credential to a host the repo chose. Such a repo gets no warning; a deploy key
+set in one repo's own `core.sshCommand` is the common legitimate case, and a
+repo with its own aliases or http settings makes the same trade. The same keys in your
 global config still apply. The fetch also sets
-`GIT_ALLOW_PROTOCOL=file:http:https:ssh`, which outranks any `protocol.allow`
-the repo sets, so a remote or `url.*.insteadOf` rewrite to `ext::` or `fd::` is
-refused.
+`GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`, which outranks any
+`protocol.allow` the repo sets, so a remote or `url.*.insteadOf` rewrite to
+`ext::` or `fd::` is refused. Every other transport is refused too, remote
+helpers included (`codecommit::`, `gcrypt::`, `persistent-https`), so a repo
+whose upstream uses one gets no warning.
 
 User and project SessionStart hooks merge and run in parallel, so a project's
 own SessionStart hook runs alongside this one. Behavior is covered by

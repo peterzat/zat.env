@@ -24,13 +24,19 @@ set -uo pipefail
 
 FETCH_LIMIT_S=4
 
-# Config keys that make a fetch run a command. A folder unpacked from someone
-# else's archive brings its own .git/config, and Claude Code asks no trust
-# question under a parent folder already trusted, so a session started there
-# would run that command unasked. Matched against canonical (lowercased) names.
+# Config keys that make a fetch run a command, or steer it. A folder unpacked
+# from someone else's archive brings its own .git/config, and Claude Code asks
+# no trust question under a parent folder already trusted, so a session started
+# there would run that command unasked. Aliases are listed because a helper-form
+# URL (file::, git::, ssh::, from the URL, remote.<name>.vcs, or a rewrite)
+# makes git run `git remote-<name>`, which falls back to a repo alias. http.*
+# and a per-remote proxy are listed because they can make the fetch overwrite a
+# file (http.cookieFile with http.saveCookies) or send a credential to a host
+# the repo chose. Matched against canonical (lowercased) names.
 # URL rewrites (url.*.insteadOf) are not listed: GIT_ALLOW_PROTOCOL below
-# refuses the ext:: and fd:: transports they could point at.
-RISKY_KEYS='^(core\.sshcommand|core\.gitproxy|core\.alternaterefscommand|remote\..*\.uploadpack|credential\..*helper)$'
+# refuses the ext:: and fd:: transports they could point at, and every other
+# transport outside file, git, http, https, and ssh.
+RISKY_KEYS='^(core\.sshcommand|core\.gitproxy|core\.alternaterefscommand|remote\..*\.(uploadpack|vcs|proxy)|credential\..*helper|alias\..*|http\..*)$'
 
 # The payload's cwd is the session's directory. Without jq or a payload, use
 # the directory the hook was started in.
@@ -60,7 +66,7 @@ upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev
 # matches; any other failure skips the repo rather than fetch unchecked.
 risky="$(git config --show-scope --includes --get-regexp "${RISKY_KEYS}" 2>/dev/null)"
 case $? in
-  0) if printf '%s\n' "${risky}" | grep -qE '^(local|worktree)[[:space:]]'; then exit 0; fi ;;
+  0) if printf '%s\n' "${risky}" | grep -E '^(local|worktree)[[:space:]]' >/dev/null; then exit 0; fi ;;
   1) ;;
   *) exit 0 ;;
 esac
@@ -90,8 +96,9 @@ fi
 export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=true
 # Only transports that run no command of the repo's choosing. This outranks
 # any protocol.allow the repo sets, so a remote or URL rewrite to ext:: or
-# fd:: is refused.
-export GIT_ALLOW_PROTOCOL=file:http:https:ssh
+# fd:: is refused, and so is every remote helper (codecommit::, gcrypt::,
+# persistent-https): a repo whose upstream uses one gets no warning.
+export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh
 
 # --no-write-fetch-head and --no-auto-maintenance need git 2.29; an older git
 # rejects them, the fetch fails, and the hook stays silent.
@@ -116,7 +123,10 @@ while kill -0 "${pid}" 2>/dev/null; do
 done
 wait "${pid}" || exit 0
 
-counts="$(git rev-list --left-right --count "HEAD...@{upstream}" 2>/dev/null | tr -d '\r')" || exit 0
+# In a partial clone, rev-list can fetch a missing commit and then run
+# maintenance, which runs the repo's pre-auto-gc hook and its core.fsmonitor
+# command. --missing=allow-promisor makes it fail instead of fetching.
+counts="$(git -c core.hooksPath=/dev/null rev-list --missing=allow-promisor --left-right --count "HEAD...@{upstream}" 2>/dev/null | tr -d '\r')" || exit 0
 ahead="${counts%%[[:space:]]*}"
 behind="${counts##*[[:space:]]}"
 [[ "${ahead}" =~ ^[0-9]+$ && "${behind}" =~ ^[0-9]+$ ]] || exit 0

@@ -2185,19 +2185,21 @@ has "${UP_HOOK}" 'kill "\$\{pid\}"' \
 has "${UP_HOOK}" 'deadline=\$\(\(SECONDS \+ FETCH_LIMIT_S\)\)' \
   "upstream hook: the bound is wall time, not a count of sleeps"
 # Fixed string: each key here names a command a fetch can run.
-if grep -qxF "RISKY_KEYS='^(core\.sshcommand|core\.gitproxy|core\.alternaterefscommand|remote\..*\.uploadpack|credential\..*helper)\$'" "${UP_HOOK}"; then
-  pass "upstream hook: RISKY_KEYS covers sshCommand, gitProxy, alternateRefsCommand, uploadpack, credential helpers"
+if grep -qxF "RISKY_KEYS='^(core\.sshcommand|core\.gitproxy|core\.alternaterefscommand|remote\..*\.(uploadpack|vcs|proxy)|credential\..*helper|alias\..*|http\..*)\$'" "${UP_HOOK}"; then
+  pass "upstream hook: RISKY_KEYS covers sshCommand, gitProxy, alternateRefsCommand, uploadpack, vcs, remote proxy, credential helpers, aliases, http settings"
 else
-  fail "upstream hook: RISKY_KEYS covers sshCommand, gitProxy, alternateRefsCommand, uploadpack, credential helpers"
+  fail "upstream hook: RISKY_KEYS covers sshCommand, gitProxy, alternateRefsCommand, uploadpack, vcs, remote proxy, credential helpers, aliases, http settings"
 fi
 has "${UP_HOOK}" 'git config --show-scope --includes --get-regexp "\$\{RISKY_KEYS\}"' \
   "upstream hook: reads every scope, includes followed, to find the repo's own keys"
-has "${UP_HOOK}" "grep -qE '\^\(local\|worktree\)\[\[:space:\]\]'; then exit 0; fi" \
-  "upstream hook: skips a repo whose local or worktree config sets a risky key"
+has "${UP_HOOK}" "grep -E '\^\(local\|worktree\)\[\[:space:\]\]' >/dev/null; then exit 0; fi" \
+  "upstream hook: skips a repo whose local or worktree config sets a risky key (grep reads all of it: -q under pipefail lets a padded config pass)"
 has "${UP_HOOK}" '^  \*\) exit 0 ;;$' \
   "upstream hook: a failed config read skips the repo rather than fetch unchecked"
-has "${UP_HOOK}" '^export GIT_ALLOW_PROTOCOL=file:http:https:ssh$' \
-  "upstream hook: refuses ext:: and fd:: transports, whatever protocol.allow the repo sets"
+has "${UP_HOOK}" '^export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh$' \
+  "upstream hook: refuses ext::, fd::, and remote helpers, whatever protocol.allow the repo sets"
+has "${UP_HOOK}" 'git -c core\.hooksPath=/dev/null rev-list --missing=allow-promisor ' \
+  "upstream hook: rev-list runs none of the repo's git hooks and fetches no missing commit (a partial clone's lazy fetch runs maintenance)"
 has "${UP_HOOK}" '-c core\.alternateRefsCommand= ' \
   "upstream hook: the fetch runs no alternate-refs command"
 has "${UP_HOOK}" '\*\[Pp\]\[Ll\]\[Ii\]\[Nn\]\[Kk\]\*\) export GIT_SSH_COMMAND="\$\{ssh_cmd\} -batch"' \

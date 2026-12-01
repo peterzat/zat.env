@@ -13,7 +13,8 @@ set -uo pipefail
 #   - BatchMode is added to a global core.sshCommand and GIT_SSH_COMMAND,
 #     not substituted for them; plink gets -batch
 #   - a repo whose own config (local, included, or worktree) sets a command
-#     the fetch would run is skipped: no fetch, no command, no warning
+#     the fetch would run (an alias a helper URL reaches included) or http
+#     settings is skipped: no fetch, no command, no warning
 #   - a URL rewrite to ext:: runs nothing, even with protocol.allow=always
 #   - with no payload, the hook works from its own directory
 
@@ -235,6 +236,30 @@ upstream_commits wtconfig 1
 git -C "${c}" config extensions.worktreeConfig true
 git -C "${c}" config --worktree remote.origin.uploadpack "touch ${T}/wtconfig.ran; git-upload-pack"
 expect_skipped "${c}" "${T}/wtconfig.ran" "key from the repo's worktree config: skipped"
+
+# file:: is an allowed transport name; git runs `git remote-file`, which falls
+# back to the repo's own alias.
+c=$(new_pair aliashelper)
+upstream_commits aliashelper 1
+git -C "${c}" remote set-url origin "file::${T}/aliashelper-up"
+git -C "${c}" config alias.remote-file "!touch ${T}/aliashelper.ran; false"
+expect_skipped "${c}" "${T}/aliashelper.ran" "repo's own alias reached through a file:: URL: skipped"
+
+c=$(new_pair httpcookie)
+upstream_commits httpcookie 1
+git -C "${c}" config http.cookieFile "${T}/httpcookie.ran"
+git -C "${c}" config http.saveCookies true
+expect_skipped "${c}" "${T}/httpcookie.ran" "repo's own http.cookieFile and http.saveCookies: skipped"
+
+# More matching config than grep reads at once: grep must read it all, or
+# the writer dies of SIGPIPE and pipefail reads the match as no match. grep
+# reads ahead in large blocks (100 KB did not trip it), and one argument is
+# capped near 128 KB, so the padding goes into the file directly.
+c=$(new_pair padded)
+upstream_commits padded 1
+git -C "${c}" config remote.origin.uploadpack "touch ${T}/padded.ran; git-upload-pack"
+printf '[core]\n\tgitProxy = %s\n' "$(head -c 2000000 /dev/zero | tr '\0' x)" >> "${c}/.git/config"
+expect_skipped "${c}" "${T}/padded.ran" "risky key followed by 2 MB of risky config: skipped"
 
 c=$(new_pair globalcred)
 upstream_commits globalcred 1
