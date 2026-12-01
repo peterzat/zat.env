@@ -110,10 +110,15 @@ Runs `hooks/session-start-upstream.sh` against clones of local repos in a temp d
 | Repo's own `core.sshCommand`, `core.gitProxy` (`git://` remote), `core.alternateRefsCommand` (clone with alternates), `remote.origin.uploadpack`, or `credential.helper` | Silent, the command does not run, and the remote-tracking ref does not move (no fetch) |
 | `remote.origin.uploadpack` set through an included file or in worktree config | Same |
 | Repo's own alias reached through a `file::` URL; repo's own `http.cookieFile` with `http.saveCookies` | Same: the alias does not run, and the cookie file is not written |
-| A risky key followed by 2 MB of config | Same: the skip check reads all of git's output, so the writer is not killed mid-match |
+| A risky key followed by 2 MB of config, with the PATH grep and with a `grep -q` wrapper first on PATH | Same: the skip matches git's output in bash, so a grep that stops at its first match cannot turn a match into no match |
 | Global `credential.helper` | Still checks: the user's own config is not a reason to skip |
 | Clone with alternates and a global `core.alternateRefsCommand` | Still warns; the command does not run, because the fetch clears it at every scope |
 | `url.*.insteadOf` rewrite to `ext::`, with `protocol.allow=always` in the repo | Silent; the command does not run |
+| Remote section named `--upload-pack=<cmd>` | Skipped (no fetch, no command, no warning) |
+| `branch.main.merge` or a legacy `.git/remotes` remote name set to `--upload-pack=<cmd>` | The command does not run; a copy of the hook without `--end-of-options` runs it (control) |
+| Partial clone whose own config names a promisor starting with `-` (`extensions.partialClone`, `remote.<name>.promisor`, `remote.<name>.partialclonefilter`), also padded past a pipe buffer with a `grep -q` wrapper first on PATH | Skipped |
+| Partial clone with ordinary promisor names | Still warns |
+| Partial clone whose fetch lazy-fetches a commit, with `core.fsmonitor` and low gc thresholds | On a copy without `GIT_NO_LAZY_FETCH`, still warns and runs no maintenance or `core.fsmonitor` command; a copy also without the fetch's `-c` settings runs it (control) |
 | SSH remote that never answers | Silent, cut off at the 4-second bound |
 | Global `core.sshCommand` or `GIT_SSH_COMMAND` set | Kept, with `-o BatchMode=yes` added |
 | plink as the ssh command | `-batch` added, not ssh's `-o` options |

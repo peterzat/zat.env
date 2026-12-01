@@ -2192,16 +2192,33 @@ else
 fi
 has "${UP_HOOK}" 'git config --show-scope --includes --get-regexp "\$\{RISKY_KEYS\}"' \
   "upstream hook: reads every scope, includes followed, to find the repo's own keys"
-has "${UP_HOOK}" "grep -E '\^\(local\|worktree\)\[\[:space:\]\]' >/dev/null; then exit 0; fi" \
-  "upstream hook: skips a repo whose local or worktree config sets a risky key (grep reads all of it: -q under pipefail lets a padded config pass)"
+# has_line <file> <label>: pass if the line on stdin is a whole line of <file>,
+# compared as a fixed string (the skips below are hard to write as a regex).
+has_line() {
+  local want
+  want="$(cat)"
+  if grep -qxF -- "${want}" "$1"; then pass "$2"; else fail "$2"; fi
+}
+has_line "${UP_HOOK}" "upstream hook: skips a repo whose local or worktree config sets a risky key, matched in bash" <<'EOF'
+  0) case $'\n'"${risky}" in *$'\n'local$'\t'*|*$'\n'worktree$'\t'*) exit 0 ;; esac ;;
+EOF
+hasnt "${UP_HOOK}" '\|[[:space:]]*grep' \
+  "upstream hook: no pipe to grep (under pipefail a grep that stops at its first match kills the writer, and the skip reads no match)"
 has "${UP_HOOK}" '^  \*\) exit 0 ;;$' \
   "upstream hook: a failed config read skips the repo rather than fetch unchecked"
 has "${UP_HOOK}" '^export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh$' \
   "upstream hook: refuses ext::, fd::, and remote helpers, whatever protocol.allow the repo sets"
 has "${UP_HOOK}" 'git config --show-scope --includes --get-regexp .\^\(remote\\\.-\.\*\|extensions\\\.partialclone\)\$.' \
   "upstream hook: reads every scope for remote names and extensions.partialClone (a partial clone's lazy fetch passes the promisor name with no --end-of-options)"
-has "${UP_HOOK}" 'grep -E .\^\(local\|worktree\)\[\[:space:\]\]\+\(remote\\\.-\|extensions\\\.partialclone\[\[:space:\]\]\+-\). >/dev/null; then exit 0; fi' \
-  "upstream hook: skips a repo whose own config names a remote or promisor starting with -"
+has_line "${UP_HOOK}" "upstream hook: the promisor skip matches the scan's output in bash" <<'EOF'
+  0) case $'\n'"${promisor}" in
+EOF
+has_line "${UP_HOOK}" "upstream hook: skips a repo whose own config names a remote starting with -" <<'EOF'
+       *$'\n'local$'\t'remote.-*|*$'\n'worktree$'\t'remote.-*) exit 0 ;;
+EOF
+has_line "${UP_HOOK}" "upstream hook: skips a repo whose own config sets extensions.partialClone starting with -" <<'EOF'
+       *$'\n'local$'\t'extensions.partialclone\ -*|*$'\n'worktree$'\t'extensions.partialclone\ -*) exit 0 ;;
+EOF
 has "${UP_HOOK}" '^export GIT_NO_LAZY_FETCH=1$' \
   "upstream hook: no lazy fetch for the fetch and rev-list (second guard on the promisor-name skip, git 2.45+)"
 has "${UP_HOOK}" 'git -c core\.hooksPath=/dev/null rev-list --missing=allow-promisor ' \

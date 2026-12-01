@@ -16,13 +16,19 @@ set -uo pipefail
 #     the fetch would run (ssh command, git proxy, alternate-refs command,
 #     upload-pack, credential helper, an alias a helper URL reaches) or http
 #     settings is skipped: no fetch, no command, no warning, even when the
-#     config runs past a pipe buffer
+#     config runs past a pipe buffer and a grep that stops at its first
+#     match is first on PATH
 #   - a global core.alternateRefsCommand does not run either, and a clone
 #     with alternates still gets its warning
 #   - a URL rewrite to ext:: runs nothing, even with protocol.allow=always
-#   - an option-shaped remote name (--upload-pack=<cmd>) runs nothing
+#   - an option-shaped merge value or legacy .git/remotes name
+#     (--upload-pack=<cmd>) runs nothing; a remote section so named is skipped
 #   - a partial clone whose own config names a promisor starting with "-"
-#     is skipped; a partial clone with ordinary names still warns
+#     is skipped, padded or not; a partial clone with ordinary names still
+#     warns, and its lazy fetch runs no maintenance or core.fsmonitor command
+#   - controls: copies of the hook without --end-of-options, or without the
+#     lazy-fetch guards, run the command, so those cases reach the code they
+#     test
 #   - with no payload, the hook works from its own directory
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -65,12 +71,31 @@ upstream_commits() {
   done
 }
 
-# run_hook <dir>: feed a startup payload for <dir>; sets OUT and RC.
+# run_hook <dir> [hook]: feed a startup payload for <dir> to the hook, or to a
+# copy from hook_without; sets OUT and RC.
 run_hook() {
   local payload
   payload=$(jq -nc --arg d "$1" '{hook_event_name:"SessionStart", source:"startup", cwd:$d}')
-  OUT=$(printf '%s' "${payload}" | bash "${HOOK}" 2>&1)
+  OUT=$(printf '%s' "${payload}" | bash "${2:-${HOOK}}" 2>&1)
   RC=$?
+}
+
+# hook_without <name> <text>...: write ${T}/<name>.sh, a copy of the hook with
+# each <text> removed. A case run against it is a control: it shows the case
+# reaches the code a guard protects, so the case cannot pass vacuously. Fails
+# when a <text> is not in the hook, so a reworded guard cannot turn the copy
+# into the hook itself.
+hook_without() {
+  local name="$1" body t
+  shift
+  body="$(cat "${HOOK}")"
+  for t in "$@"; do
+    if [[ "${body}" != *"${t}"* ]]; then
+      fail "hook_without ${name}: '${t}' is not in the hook"
+    fi
+    body="${body//"${t}"/}"
+  done
+  printf '%s\n' "${body}" > "${T}/${name}.sh"
 }
 
 # expect_silent <label>: the last run printed nothing and exited 0.
@@ -277,15 +302,29 @@ git -C "${c}" config http.cookieFile "${T}/httpcookie.ran"
 git -C "${c}" config http.saveCookies true
 expect_skipped "${c}" "${T}/httpcookie.ran" "repo's own http.cookieFile and http.saveCookies: skipped"
 
-# More matching config than grep reads at once: grep must read it all, or
-# the writer dies of SIGPIPE and pipefail reads the match as no match. grep
-# reads ahead in large blocks (100 KB did not trip it), and one argument is
-# capped near 128 KB, so the padding goes into the file directly.
-c=$(new_pair padded)
-upstream_commits padded 1
-git -C "${c}" config remote.origin.uploadpack "touch ${T}/padded.ran; git-upload-pack"
-printf '[core]\n\tgitProxy = %s\n' "$(head -c 2000000 /dev/zero | tr '\0' x)" >> "${c}/.git/config"
-expect_skipped "${c}" "${T}/padded.ran" "risky key followed by 2 MB of risky config: skipped"
+# More matching config than a pipe holds. The skip once piped the scan to
+# grep under pipefail: a grep that stops at its first match let the writer
+# die of SIGPIPE, which read as no match. GNU grep reads ahead in large blocks
+# (100 KB did not trip it), and one argument is capped near 128 KB, so the
+# padding goes into the file directly. Each padded case runs twice: with the
+# PATH grep, and with a grep that stops at its first match (`grep -q`) first
+# on PATH.
+mkdir -p "${T}/qgrep"
+printf '#!/bin/sh\nexec "%s" -q "$@"\n' "$(command -v grep)" > "${T}/qgrep/grep"
+chmod +x "${T}/qgrep/grep"
+PAD="$(head -c 2000000 /dev/zero | tr '\0' x)"
+for g in path qgrep; do
+  c=$(new_pair "padded${g}")
+  upstream_commits "padded${g}" 1
+  git -C "${c}" config remote.origin.uploadpack "touch ${T}/padded${g}.ran; git-upload-pack"
+  printf '[core]\n\tgitProxy = %s\n' "${PAD}" >> "${c}/.git/config"
+  if [[ ${g} == qgrep ]]; then
+    PATH="${T}/qgrep:${PATH}" expect_skipped "${c}" "${T}/padded${g}.ran" \
+      "risky key followed by 2 MB of risky config, grep -q first on PATH: skipped"
+  else
+    expect_skipped "${c}" "${T}/padded${g}.ran" "risky key followed by 2 MB of risky config: skipped"
+  fi
+done
 
 c=$(new_pair globalcred)
 upstream_commits globalcred 1
@@ -311,22 +350,72 @@ else
 fi
 
 # The remote and merge values come from the repo's config and cannot be in
-# RISKY_KEYS (every upstream sets them). A remote named --upload-pack=<cmd>
-# read as an option makes git run <cmd> to reach the merge value as a path.
+# RISKY_KEYS (every upstream sets them). Read as an option, a value such as
+# --upload-pack=<cmd> makes git run <cmd> to reach the other value as a path;
+# the fetch puts both after --end-of-options. A refname cannot hold a space,
+# so <cmd> is a bare command name, found through optbin on PATH.
 mkdir -p "${T}/optbin"
-printf '#!/bin/sh\ntouch "%s/optremote.ran"\nexit 1\n' "${T}" > "${T}/optbin/optremote-cmd"
-chmod +x "${T}/optbin/optremote-cmd"
+for cmd in optremote optmerge optlegacy; do
+  printf '#!/bin/sh\ntouch "%s/%s.ran"\nexit 1\n' "${T}" "${cmd}" > "${T}/optbin/${cmd}-cmd"
+  chmod +x "${T}/optbin/${cmd}-cmd"
+done
+hook_without no-eoo '--end-of-options '
+
+# A remote section named with a leading "-" stops at the skip for such names
+# (it is there for partial clones), before the fetch.
 c=$(new_pair optremote)
 upstream_commits optremote 1
 git -C "${c}" config "remote.--upload-pack=optremote-cmd.url" "${T}/optremote-up"
 git -C "${c}" config "remote.--upload-pack=optremote-cmd.fetch" "+refs/heads/*:refs/remotes/origin/*"
 git -C "${c}" config branch.main.remote "--upload-pack=optremote-cmd"
-PATH="${T}/optbin:${PATH}" run_hook "${c}"
-if [[ ! -e "${T}/optremote.ran" ]]; then
-  pass "an option-shaped remote name is a name, not an option: no command runs"
-else
-  fail "an option-shaped remote name is a name, not an option: no command runs"
-fi
+PATH="${T}/optbin:${PATH}" expect_skipped "${c}" "${T}/optremote.ran" \
+  "remote section named --upload-pack=<cmd>: skipped"
+
+# option_case <name> <label>: run the hook on clone <name>, set up to reach the
+# fetch with an option-shaped value, and expect no command; then run a fresh
+# clone from setup_<name> against the copy without --end-of-options, and
+# expect the command (the control).
+option_case() {
+  local c
+  c=$("setup_$1" "$1")
+  PATH="${T}/optbin:${PATH}" run_hook "${c}"
+  if [[ ! -e "${T}/$1.ran" ]]; then pass "$2: no command runs"; else fail "$2: no command runs"; fi
+  rm -f "${T}/$1.ran"
+  c=$("setup_$1" "$1-control")
+  PATH="${T}/optbin:${PATH}" run_hook "${c}" "${T}/no-eoo.sh"
+  if [[ -e "${T}/$1.ran" ]]; then
+    pass "$2: control without --end-of-options runs the command"
+  else
+    fail "$2: control without --end-of-options runs the command (the case no longer reaches the fetch)"
+  fi
+}
+
+# An ordinary remote with an option-shaped merge value, and a fetch refspec
+# that maps it to origin/main so @{upstream} resolves.
+setup_optmerge() {
+  local c
+  c=$(new_pair "$1")
+  upstream_commits "$1" 1
+  git -C "${c}" config --replace-all remote.origin.fetch "+--upload-pack=optmerge-cmd:refs/remotes/origin/main"
+  git -C "${c}" config branch.main.merge "--upload-pack=optmerge-cmd"
+  printf '%s' "${c}"
+}
+option_case optmerge "merge value --upload-pack=<cmd>"
+
+# An option-shaped remote name from a legacy .git/remotes file, which no
+# config key names, so the leading-"-" skip does not see it.
+setup_optlegacy() {
+  local c
+  c=$(new_pair "$1")
+  upstream_commits "$1" 1
+  git -C "${c}" config --remove-section remote.origin
+  mkdir -p "${c}/.git/remotes"
+  printf 'URL: %s\nPull: +refs/heads/*:refs/remotes/origin/*\n' "${T}/$1-up" \
+    > "${c}/.git/remotes/--upload-pack=optlegacy-cmd"
+  git -C "${c}" config branch.main.remote "--upload-pack=optlegacy-cmd"
+  printf '%s' "${c}"
+}
+option_case optlegacy "remote --upload-pack=<cmd> from .git/remotes"
 
 # A partial clone's lazy fetch runs `git fetch <promisor-name>` itself, with
 # no --end-of-options. origin stays a promisor; origin/main points at a commit
@@ -357,6 +446,65 @@ for v in partialclone promisor partialclonefilter; do
   esac
   expect_skipped "${c}" "${T}/pc${v}.ran" "option-shaped promisor name (${v}): skipped"
 done
+# The promisor scan, padded past a pipe buffer, with grep -q first on PATH
+# (see the padded RISKY_KEYS case). GIT_NO_LAZY_FETCH alone would stop the
+# command, so the check that counts is no fetch and no warning.
+c=$(new_partial pcpadded)
+git -C "${c}" config extensions.partialClone "--upload-pack=touch ${T}/pcpadded.ran; git-upload-pack"
+printf '[remote "-pad"]\n\turl = %s\n' "${PAD}" >> "${c}/.git/config"
+PATH="${T}/qgrep:${PATH}" expect_skipped "${c}" "${T}/pcpadded.ran" \
+  "option-shaped promisor name followed by 2 MB of dash-named remote config, grep -q first on PATH: skipped"
+
+# A partial clone's lazy fetch runs in a child git that --no-auto-maintenance
+# does not reach; the fetch's -c settings do. origin/main points at a commit
+# that only the upstream's other branch has, so the fetch's ref update
+# lazy-fetches it, and the child then runs maintenance: gc (the thresholds
+# below make it run) and the repo's core.fsmonitor command. GIT_NO_LAZY_FETCH
+# stops the lazy fetch outright on a git that reads it, so the case runs on a
+# copy without that export, to test the -c settings alone, and the control
+# copy lacks both.
+# new_lazy <name>: such a clone. Prints its path.
+new_lazy() {
+  local up="${T}/$1-up" x
+  git init -q -b main "${up}"
+  git -C "${up}" config uploadpack.allowFilter true
+  printf 'a\n' > "${up}/f"; git -C "${up}" add f; git -C "${up}" commit -qm c1
+  git clone -q --filter=blob:none --single-branch -b main "file://${up}" "${T}/$1"
+  git -C "${up}" checkout -q -b other
+  printf 'x\n' > "${up}/f"; git -C "${up}" commit -qam x
+  x=$(git -C "${up}" rev-parse HEAD)
+  git -C "${up}" checkout -q main
+  printf 'b\n' > "${up}/f"; git -C "${up}" commit -qam c2
+  printf '%s\n' "${x}" > "${T}/$1/.git/refs/remotes/origin/main"
+  git -C "${T}/$1" config core.fsmonitor "${T}/fsmonitor-cmd"
+  git -C "${T}/$1" config gc.auto 1
+  git -C "${T}/$1" config gc.autoPackLimit 1
+  git -C "${T}/$1" config gc.autoDetach false
+  git -C "${T}/$1" config maintenance.autoDetach false
+  printf '%s' "${T}/$1"
+}
+printf '#!/bin/sh\ntouch "%s/fsmonitor.ran"\nexit 1\n' "${T}" > "${T}/fsmonitor-cmd"
+chmod +x "${T}/fsmonitor-cmd"
+NO_LAZY='export GIT_NO_LAZY_FETCH=1'
+MAINT_OFF='-c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false '
+hook_without no-lazy "${NO_LAZY}"
+hook_without no-lazy-no-maint "${NO_LAZY}" "${MAINT_OFF}"
+c=$(new_lazy lazymaint)
+run_hook "${c}" "${T}/no-lazy.sh"
+expect_warning "1 commit behind origin/main" "partial clone whose fetch lazy-fetches: still warns"
+if [[ ! -e "${T}/fsmonitor.ran" ]]; then
+  pass "partial clone's lazy fetch runs no maintenance or core.fsmonitor command"
+else
+  fail "partial clone's lazy fetch runs no maintenance or core.fsmonitor command"
+fi
+rm -f "${T}/fsmonitor.ran"
+c=$(new_lazy lazymaint-control)
+run_hook "${c}" "${T}/no-lazy-no-maint.sh"
+if [[ -e "${T}/fsmonitor.ran" ]]; then
+  pass "partial clone's lazy fetch: control without the -c settings runs core.fsmonitor"
+else
+  fail "partial clone's lazy fetch: control without the -c settings runs core.fsmonitor (the case no longer reaches maintenance)"
+fi
 
 c=$(new_pair extrewrite)
 upstream_commits extrewrite 1

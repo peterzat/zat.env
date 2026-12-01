@@ -66,9 +66,13 @@ upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev
 # settings still apply, except core.alternateRefsCommand, which the fetch
 # below clears at every scope. get-regexp exits 1 when nothing
 # matches; any other failure skips the repo rather than fetch unchecked.
+# Each line is <scope><tab><key>[ <value>]. The match is in bash, not a pipe
+# to grep: under pipefail a grep that stops at its first match (ugrep, a
+# `grep -q` wrapper) kills the writer of a long scan, and the SIGPIPE status
+# reads as no match.
 risky="$(git config --show-scope --includes --get-regexp "${RISKY_KEYS}" 2>/dev/null)"
 case $? in
-  0) if printf '%s\n' "${risky}" | grep -E '^(local|worktree)[[:space:]]' >/dev/null; then exit 0; fi ;;
+  0) case $'\n'"${risky}" in *$'\n'local$'\t'*|*$'\n'worktree$'\t'*) exit 0 ;; esac ;;
   1) ;;
   *) exit 0 ;;
 esac
@@ -81,7 +85,10 @@ esac
 # their warning.
 promisor="$(git config --show-scope --includes --get-regexp '^(remote\.-.*|extensions\.partialclone)$' 2>/dev/null)"
 case $? in
-  0) if printf '%s\n' "${promisor}" | grep -E '^(local|worktree)[[:space:]]+(remote\.-|extensions\.partialclone[[:space:]]+-)' >/dev/null; then exit 0; fi ;;
+  0) case $'\n'"${promisor}" in
+       *$'\n'local$'\t'remote.-*|*$'\n'worktree$'\t'remote.-*) exit 0 ;;
+       *$'\n'local$'\t'extensions.partialclone\ -*|*$'\n'worktree$'\t'extensions.partialclone\ -*) exit 0 ;;
+     esac ;;
   1) ;;
   *) exit 0 ;;
 esac
