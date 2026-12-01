@@ -1617,6 +1617,17 @@ has "${REPO_DIR}/zat.env-install.sh" "^EFFORT_MODELS='\[.*\"claude-opus-5-5\"" \
   "install: EFFORT_MODELS includes the daily model"
 has "${REPO_DIR}/zat.env-install.sh" '\.autoUpdatesChannel //= "stable"' \
   "install: seeds the stable update channel only when unset, so a /config choice survives"
+# Claude Code honors only false for these keys and treats true as unset, so //=
+# is what lets a user who wants claude.ai sync keep it: an explicit true
+# survives re-runs. A plain = false would override that choice on every run.
+for key in syncClaudeAiSkills syncClaudeAiPlugins; do
+  has "${REPO_DIR}/zat.env-install.sh" "\\.${key} //= false" \
+    "install: turns off ${key} only when unset, so an explicit true survives"
+  hasnt "${REPO_DIR}/zat.env-install.sh" "\\.${key} = " \
+    "install: never overwrites ${key}"
+  has "${README}" "\`${key}\`" \
+    "README: documents the ${key} default"
+done
 has "${REPO_DIR}/zat.env-install.sh" '\.autoMode\.classifyAllShell = true' \
   "install: auto mode classifies every shell command"
 has "${REPO_DIR}/hooks/allow-venv-source.sh" "permission_mode // empty'\)\" == \"auto\"" \

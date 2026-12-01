@@ -218,6 +218,18 @@ EFFORT_MODELS='["claude-opus-5-5","claude-fable-5-2"]'
 jq --argjson models "${EFFORT_MODELS}" '.effortLevel //= "xhigh" | reduce $models[] as $m (.; .modelSettings[$m].effortLevel //= "xhigh") | .autoUpdatesChannel //= "stable" | .showThinkingSummaries = true' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    effortLevel: $(jq -r '.effortLevel' "${SETTINGS_FILE}"), per model: $(jq -r --argjson models "${EFFORT_MODELS}" '[$models[] as $m | "\($m)=\(.modelSettings[$m].effortLevel)"] | join(" ")' "${SETTINGS_FILE}" | tr -d '\r'), autoUpdatesChannel: $(jq -r '.autoUpdatesChannel' "${SETTINGS_FILE}"), showThinkingSummaries on"
 
+# Turn off claude.ai skill and plugin sync only when unset. With sync on, a
+# session signed in to claude.ai downloads the skills and plugins enabled for
+# that account, unreviewed, on every machine where the account signs in; this
+# harness's skills are the ones reviewed in this repo. Claude Code honors only
+# false, and a false in user settings applies to every project: a project
+# cannot turn sync back on. To keep sync, set both keys to true, which Claude
+# Code treats as unset and //= leaves alone on re-runs. Turning sync off also
+# stops loading what already synced (Claude Code moves it to .trash/ under
+# ~/.claude/skills/ or ~/.claude/plugins/).
+jq '.syncClaudeAiSkills //= false | .syncClaudeAiPlugins //= false' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+echo "    syncClaudeAiSkills: $(jq -r '.syncClaudeAiSkills' "${SETTINGS_FILE}"), syncClaudeAiPlugins: $(jq -r '.syncClaudeAiPlugins' "${SETTINGS_FILE}") (set both to true to keep claude.ai sync)"
+
 # Allow list is replaced wholesale on each install to prevent
 # session-accumulated cruft: allow entries widen what runs unprompted, so
 # resetting them is the safe direction. Deny entries only narrow, so any
