@@ -62,7 +62,8 @@ upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev
 # since an included file reports the scope of the file that includes it) sets
 # a RISKY_KEYS key. Such a repo gets no warning; a deploy key set in one repo's
 # core.sshCommand is the common legitimate case. The user's global and system
-# settings still apply everywhere else. get-regexp exits 1 when nothing
+# settings still apply, except core.alternateRefsCommand, which the fetch
+# below clears at every scope. get-regexp exits 1 when nothing
 # matches; any other failure skips the repo rather than fetch unchecked.
 risky="$(git config --show-scope --includes --get-regexp "${RISKY_KEYS}" 2>/dev/null)"
 case $? in
@@ -102,6 +103,10 @@ export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh
 
 # --no-write-fetch-head and --no-auto-maintenance need git 2.29; an older git
 # rejects them, the fetch fails, and the hook stays silent.
+# core.alternateRefsCommand= is a second guard on that key after the skip, and
+# it clears the user's own value too. Only a clone that borrows objects from
+# another repo (clone --reference) runs it; there git fetches without reading
+# that repo's refs, and the fetch still succeeds.
 git -c core.hooksPath=/dev/null -c core.alternateRefsCommand= \
   fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head \
   --no-auto-maintenance "${remote}" "${merge}" \

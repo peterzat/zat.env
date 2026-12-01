@@ -159,7 +159,10 @@ fetch overwrite a file (`http.cookieFile` with `http.saveCookies`) or send a
 credential to a host the repo chose. Such a repo gets no warning; a deploy key
 set in one repo's own `core.sshCommand` is the common legitimate case, and a
 repo with its own aliases or http settings makes the same trade. The same keys in your
-global config still apply. The fetch also sets
+global config still apply, except `core.alternateRefsCommand`: the fetch clears
+it at every scope, so in a clone that borrows objects from another repo
+(`git clone --reference`) git fetches without reading that repo's refs. The
+fetch still works and the warning still shows. The fetch also sets
 `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`, which outranks any
 `protocol.allow` the repo sets, so a remote or `url.*.insteadOf` rewrite to
 `ext::` or `fd::` is refused. Every other transport is refused too, remote

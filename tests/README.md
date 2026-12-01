@@ -107,8 +107,12 @@ Runs `hooks/session-start-upstream.sh` against clones of local repos in a temp d
 | `zat.fetchOnStart false` | Silent, and the remote-tracking ref does not move (no fetch) |
 | Fetch fails | Silent, exit 0 |
 | Repo with `core.hooksPath` and a `reference-transaction` hook | Still warns; the hook does not run; no FETCH_HEAD written |
-| Repo's own `core.sshCommand`, `remote.origin.uploadpack`, or `credential.helper`, set directly, through an included file, or in worktree config | Silent, the command does not run, and the remote-tracking ref does not move (no fetch) |
+| Repo's own `core.sshCommand`, `core.gitProxy` (`git://` remote), `core.alternateRefsCommand` (clone with alternates), `remote.origin.uploadpack`, or `credential.helper` | Silent, the command does not run, and the remote-tracking ref does not move (no fetch) |
+| `remote.origin.uploadpack` set through an included file or in worktree config | Same |
+| Repo's own alias reached through a `file::` URL; repo's own `http.cookieFile` with `http.saveCookies` | Same: the alias does not run, and the cookie file is not written |
+| A risky key followed by 2 MB of config | Same: the skip check reads all of git's output, so the writer is not killed mid-match |
 | Global `credential.helper` | Still checks: the user's own config is not a reason to skip |
+| Clone with alternates and a global `core.alternateRefsCommand` | Still warns; the command does not run, because the fetch clears it at every scope |
 | `url.*.insteadOf` rewrite to `ext::`, with `protocol.allow=always` in the repo | Silent; the command does not run |
 | SSH remote that never answers | Silent, cut off at the 4-second bound |
 | Global `core.sshCommand` or `GIT_SSH_COMMAND` set | Kept, with `-o BatchMode=yes` added |

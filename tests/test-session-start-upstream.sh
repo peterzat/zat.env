@@ -13,8 +13,12 @@ set -uo pipefail
 #   - BatchMode is added to a global core.sshCommand and GIT_SSH_COMMAND,
 #     not substituted for them; plink gets -batch
 #   - a repo whose own config (local, included, or worktree) sets a command
-#     the fetch would run (an alias a helper URL reaches included) or http
-#     settings is skipped: no fetch, no command, no warning
+#     the fetch would run (ssh command, git proxy, alternate-refs command,
+#     upload-pack, credential helper, an alias a helper URL reaches) or http
+#     settings is skipped: no fetch, no command, no warning, even when the
+#     config runs past a pipe buffer
+#   - a global core.alternateRefsCommand does not run either, and a clone
+#     with alternates still gets its warning
 #   - a URL rewrite to ext:: runs nothing, even with protocol.allow=always
 #   - with no payload, the hook works from its own directory
 
@@ -225,6 +229,25 @@ upstream_commits credhelper 1
 git -C "${c}" config credential.helper "!touch ${T}/credhelper.ran"
 expect_skipped "${c}" "${T}/credhelper.ran" "repo's own credential.helper: skipped"
 
+# core.gitProxy runs for a git:// remote, a transport the hook allows. git
+# runs the proxy instead of connecting, so the host need not exist.
+printf '#!/bin/sh\ntouch "%s/gitproxy.ran"\nexit 1\n' "${T}" > "${T}/gitproxy-cmd"
+chmod +x "${T}/gitproxy-cmd"
+c=$(new_pair gitproxy)
+upstream_commits gitproxy 1
+git -C "${c}" remote set-url origin "git://example.invalid/gitproxy.git"
+git -C "${c}" config core.gitProxy "${T}/gitproxy-cmd"
+expect_skipped "${c}" "${T}/gitproxy.ran" "repo's own core.gitProxy (git:// remote): skipped"
+
+# core.alternateRefsCommand runs when the clone borrows objects from another
+# repo (objects/info/alternates, as clone --reference sets up).
+git init -q --bare "${T}/altstore"
+c=$(new_pair altrefs)
+upstream_commits altrefs 1
+printf '%s\n' "${T}/altstore/objects" > "${c}/.git/objects/info/alternates"
+git -C "${c}" config core.alternateRefsCommand "touch ${T}/altrefs.ran; true"
+expect_skipped "${c}" "${T}/altrefs.ran" "repo's own core.alternateRefsCommand (clone with alternates): skipped"
+
 c=$(new_pair included)
 upstream_commits included 1
 printf '[remote "origin"]\n\tuploadpack = touch %s/included.ran; git-upload-pack\n' "${T}" > "${T}/included.cfg"
@@ -267,6 +290,22 @@ git config --global credential.helper "!true"
 run_hook "${c}"
 git config --global --unset credential.helper
 expect_warning "1 commit behind origin/main" "a global credential helper is the user's own: still checks"
+
+# The fetch clears core.alternateRefsCommand at every scope, the user's own
+# included. git then fetches without the alternates' refs, so the hook still
+# warns.
+c=$(new_pair globalaltrefs)
+upstream_commits globalaltrefs 1
+printf '%s\n' "${T}/altstore/objects" > "${c}/.git/objects/info/alternates"
+git config --global core.alternateRefsCommand "touch ${T}/globalaltrefs.ran; true"
+run_hook "${c}"
+git config --global --unset core.alternateRefsCommand
+expect_warning "1 commit behind origin/main" "clone with alternates: still warns"
+if [[ ! -e "${T}/globalaltrefs.ran" ]]; then
+  pass "a global core.alternateRefsCommand does not run for the fetch"
+else
+  fail "a global core.alternateRefsCommand does not run for the fetch"
+fi
 
 c=$(new_pair extrewrite)
 upstream_commits extrewrite 1
