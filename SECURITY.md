@@ -1,74 +1,61 @@
 ## Security Review — 2026-12-01 (scope: paths)
 
-**Summary:** Path-scoped scan, at HEAD a063501, of the four files `codereview-marker
-surface` lists since f79334b (CLAUDE.md, hooks/session-start-upstream.sh,
-tests/lint-skills.sh, tests/test-session-start-upstream.sh), then post-fix
-re-checks of the same four files after /codefix cycles 1 and 2 (uncommitted on
-a063501). All three WARNs this review opened in the session-start hook are
-resolved. Cycle 1 resolved the first pass's two: the repo's own
-`branch.<name>.remote` and `branch.<name>.merge` values reaching `git fetch` as
-options (they now follow `--end-of-options`), and a partial clone's lazy fetch
-running auto-maintenance and the repo's `core.fsmonitor` command (the fetch now
-passes `-c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false`). Cycle 2
-resolved the WARN the cycle-1 re-check opened, a promisor remote named
-`--upload-pack=<command>` running the command through git's own lazy fetch: the
-hook now skips a repo whose own config names a remote, or sets
-`extensions.partialClone`, starting with `-`, and exports `GIT_NO_LAZY_FETCH=1`.
-Each guard alone stopped all three spellings on this host's git. The cycle-2
-re-check adds one NOTE: both repo-config skips hold only while `grep` reads all of
-its input, and a grep that stops at its first match (ugrep, or a `grep -q` shim)
-let a padded config through the RISKY_KEYS skip and run its command. The
-remote-URL and mid-review ref-move NOTEs still hold. No secrets, no PII. Totals:
-0 BLOCK / 0 WARN / 37 NOTE.
+**Summary:** Path-scoped scan, at HEAD 3ce41f8, of the four files `codereview-marker
+surface` lists since a063501 (CLAUDE.md, hooks/session-start-upstream.sh,
+tests/lint-skills.sh, tests/test-session-start-upstream.sh). The range holds
+71642c0, which committed the tree the prior entry's second post-fix pass checked,
+and 3ce41f8, which moves both repo-config skips from a pipe to grep onto bash
+`case` matches and adds tests. 3ce41f8 resolves the grep-dependency NOTE: the hook
+runs no grep, and with a `grep -q` shim first on PATH both padded repos were
+skipped with no command run and no fetch. The remote-URL and mid-review ref-move
+NOTEs still hold. One new NOTE, in the test suite: it keeps the user's git config
+out only by moving HOME, so with `XDG_CONFIG_HOME` (and a git config under it) or
+`GIT_CONFIG_GLOBAL` exported, its `git config --global` calls write to the user's
+real global config and then delete the keys they set, and a run interrupted at the
+wrong moment leaves `core.sshCommand` pointing into a deleted /tmp directory. No
+secrets, no PII. Totals: 0 BLOCK / 0 WARN / 37 NOTE.
 
 ### Findings
 
 ```
-[NOTE] hooks/session-start-upstream.sh:69-74, 82-87 — both repo-config skips
-decide with `printf '%s\n' "<scan output>" | grep -E ... >/dev/null` under
-`set -o pipefail` (line 2), so each holds only while grep reads all of its input.
-GNU grep does (after a match it drains a pipe when its output is /dev/null). A grep
-that stops at its first match leaves printf to die of SIGPIPE once the scan output
-outgrows the pipe buffer, and pipefail reads the pipeline's status 141 as no match,
-so the repo is fetched with its own command-running key in force.
-  Attack vector: the prepared folder the RISKY_KEYS comment names (lines 28-36)
-    sets `remote.origin.uploadpack = touch <marker>; git-upload-pack` (any
-    RISKY_KEYS key will do) and then about 2 MB more matching config, such as a
-    long `core.gitProxy` value: the shape of the suite's padded case. On a host
-    whose first `grep` on the hook's PATH stops at its first match (ugrep
-    installed as grep, or a wrapper that adds -q), the skip passes, the fetch runs
-    the command as the user before Claude's first reply, and the hook prints its
-    usual warning. The promisor skip at lines 82-87 has the same gap;
-    `GIT_NO_LAZY_FETCH=1` (line 119) covers it on git that reads that variable.
-  Evidence: reproduced on this host against the working-tree hook, in a scratch
-    HOME with local file transport only: with /usr/bin/grep (GNU grep 3.7) first
-    on PATH the padded repo was skipped; with ugrep 7.8.4, or a shim that runs
-    `grep -q`, first on PATH the uploadpack command ran and the hook warned. A
-    scratch copy without the GIT_NO_LAZY_FETCH export ran an option-shaped
-    promisor's command under the `grep -q` shim once 2 MB of dash-named remote
-    config followed it; the working-tree hook ran no command there but still
-    fetched and warned. The Bash tool's shell here defines `grep` as a function
-    over the ugrep bundled in the Claude Code binary, but does not export it, so a
-    hook gets the PATH grep (`bash -c 'type -t grep'` prints `file`). The lint
-    label at tests/lint-skills.sh:2196 states the assumption ("grep reads all of
-    it"), and the suite's padded case (tests/test-session-start-upstream.sh:280-288)
-    runs only with the PATH grep. Not checked: the grep on macOS or in Git Bash.
-    Confidence: high on the mechanism, low on likelihood (it needs a grep that
-    stops early ahead of the system one on PATH).
-  Remediation: match in bash, with no pipe. Line 71 becomes `0) case
-    $'\n'"${risky}" in *$'\n'local$'\t'*|*$'\n'worktree$'\t'*) exit 0 ;; esac ;;`,
-    and line 84 takes the same shape with the patterns
-    `*$'\n'local$'\t'remote.-*` and `*$'\n'local$'\t'extensions.partialclone\ -*`
-    and their worktree forms (git puts a tab after the scope and a space after the
-    key). A scratch copy with both changes, and with the GIT_NO_LAZY_FETCH export
-    removed, skipped every padded and promisor case under the `grep -q` shim, while
-    an ordinary partial clone and a repo with only a global credential helper
-    still warned. Add a suite case that runs the padded repo with a `grep -q` shim
-    first on PATH (it fails against the current hook), and update the two lint
-    pins.
-  Status: found 2026-12-01 at a063501; last checked 2026-12-01 at a063501
+[NOTE] tests/test-session-start-upstream.sh:48-55, 331-333, 342-344, 535-539 — the
+suite keeps the user's git config out only by pointing HOME at a scratch directory
+and setting GIT_CONFIG_NOSYSTEM; line 55 unsets GIT_SSH_COMMAND, GIT_SSH, GIT_DIR,
+and GIT_WORK_TREE and nothing else. With `XDG_CONFIG_HOME` exported and
+`$XDG_CONFIG_HOME/git/config` present, or `GIT_CONFIG_GLOBAL` exported, the three
+`git config --global` set-then-unset pairs write to the user's real global config:
+each run deletes any single-valued `credential.helper`, `core.alternateRefsCommand`,
+or `core.sshCommand` the user keeps there, and the hook runs under test read the
+rest of that file.
+  Attack vector: no adversary for the lost settings, which go on every run under
+    either variable. For code execution: a run interrupted during the
+    unanswered-remote case (lines 535-539, about 4 s while the hook waits out its
+    fetch bound) leaves `core.sshCommand = /tmp/tmp.XXXXXXXXXX/slow-ssh` in the
+    user's real config after the EXIT trap (line 43) has deleted that directory.
+    On a host with other local accounts, one that recreates the directory and
+    plants `slow-ssh` runs it as the user at the user's next git-over-ssh command.
+    That account can read the directory name from the config file where the home
+    directory allows it, or watch /tmp for the suite's directory.
+  Evidence: git-config(1) on this host: `--global` writes to
+    `$XDG_CONFIG_HOME/git/config` "if this file exists and the ~/.gitconfig file
+    doesn't", and nothing in the suite creates `${T}/home/.gitconfig`; global
+    reads take both files. git(1): `GIT_CONFIG_GLOBAL` takes the place of both
+    (git 2.32 and later). tests/run-all.sh:56 runs the suite with the caller's
+    environment. A scratch probe of the write target was declined by the
+    permission system, so this rests on git's documentation. This host exports
+    neither variable and has no ~/.config/git/config, so its runs are unaffected.
+    Confidence: high on the mechanism, low on likelihood (it needs one of the two
+    variables exported; the code-execution leg also needs an interrupted run and a
+    second local account).
+  Remediation: add `XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG` to the unset at
+    line 55 (`GIT_CONFIG`, rarer still, sends every `git config` call in the suite
+    to the file it names, the scratch repos' `core.fsmonitor`, `protocol.allow`,
+    and `url.*.insteadOf` writes included), and `GIT_CONFIG_PARAMETERS
+    GIT_CONFIG_COUNT` to keep command-scope settings out of the hook runs. Pin the
+    unset in lint.
+  Status: found 2026-12-01 at 3ce41f8; last checked 2026-12-01 at 3ce41f8
 
-[NOTE] hooks/session-start-upstream.sh:57, 134-138 — the fetch's source is the
+[NOTE] hooks/session-start-upstream.sh:57, 141-145 — the fetch's source is the
 folder's own remote URL, so a folder someone else prepared decides what every
 session start reads: a local path copies one of the user's own repositories (the
 branch the folder's merge value names, with its history) into that folder's object
@@ -84,21 +71,24 @@ commands from its own config.
     origin/main, with no prompt; the hook prints its usual diverged warning. The
     URL is not a RISKY_KEYS key, and could not be. On an unpatched git, the same
     archive can carry a second repository and point the URL at it.
-  Evidence: reproduced on git 2.34.1 against the working-tree hook in a scratch
-    HOME: a file committed in a stand-in private repository was readable from the
-    prepared folder (`git cat-file -p origin/main:notes.txt`) after one hook run.
-    GIT_TRACE shows git unsetting GIT_CONFIG_PARAMETERS before it starts the local
-    git-upload-pack. Not run: the network case, and the unpatched-git case (this
-    host's Ubuntu git carries the upload-pack fix). Confidence: high on the
-    mechanism, low on likelihood (it needs a folder the other party can read back,
-    or git older than the fix).
+  Evidence: reproduced on git 2.34.1 against the HEAD hook in a scratch HOME: a
+    file committed in a stand-in private repository was readable from the prepared
+    folder (`git cat-file -p origin/main:notes.txt`) after one hook run, which
+    printed the diverged warning. git's local transport unsets
+    GIT_CONFIG_PARAMETERS before it starts git-upload-pack (GIT_TRACE on this
+    host's git), so no `-c` value reaches it. `GIT_NO_LAZY_FETCH=1` (line 126)
+    does not cover the unpatched-git case, since a git without the fix does not
+    read it. Not run: the network case, and the unpatched-git case (this host's
+    Ubuntu git carries the upload-pack fix). Confidence: high on the mechanism, low
+    on likelihood (it needs a folder the other party can read back, or git older
+    than the fix).
   Remediation: Optional. Say in hooks/README.md that the folder's own config
     chooses where the fetch goes and what it copies in; or drop `file` from
     GIT_ALLOW_PROTOCOL if local remotes are not a use case (the suite would then
     need its own override), which also closes the unpatched-git case.
-  Status: found 2026-12-01 at a063501; last checked 2026-12-01 at a063501
+  Status: found 2026-12-01 at a063501; last checked 2026-12-01 at 3ce41f8
 
-[NOTE] hooks/session-start-upstream.sh:134-138, 159 — the fetch moves the
+[NOTE] hooks/session-start-upstream.sh:141-145, 166 — the fetch moves the
 upstream's remote-tracking ref whenever any session starts in the repository,
 including the `claude -p "/code-review high"` child that /codereview launches
 after its Step 3 (the d400b50 review confirmed `-p` sessions run this SessionStart
@@ -107,7 +97,7 @@ bin/codereview-marker resolves by name on every call, so an upstream push from
 another machine during a review leaves the Step 8 marker bound to a diff the Step
 2 review did not read, and a `--force-with-lease` push no longer protects the
 commits that arrived. Neither repo-config skip changes this: the zat.env repo
-sets no risky local key and names no remote starting with "-", so its
+sets no risky key at local scope and names no remote starting with "-", so its
 session-start fetch still moves origin/main mid-review.
   Attack vector: no adversary. Another machine (the case the hook exists for)
     pushes commit U while a review runs here. The child session's fetch moves
@@ -122,14 +112,16 @@ session-start fetch still moves origin/main mid-review.
   Evidence: claude/skills/codereview/SKILL.md Step 2 (the review diff), the child
     launch after Step 3 (line 532), and the Step 8 marker write;
     `codereview-marker base` prints `origin/main`, not a commit. The hook has no
-    check for a non-interactive session. Confidence: medium that a `-p` session
-    moves the base mid-review, low on likelihood.
+    check for a non-interactive session and no environment opt-out, and zat.env's
+    own config holds only global-scope RISKY_KEYS entries (aliases and a
+    credential helper). Confidence: medium that a `-p` session moves the base
+    mid-review, low on likelihood.
   Remediation: have /codereview record `git rev-parse "$(codereview-marker base)"`
     at Step 2 and refuse to write the marker when the base has moved by Step 8,
     telling the user to re-run; or give the hook an opt-out that /codereview sets
     when it launches the child. Name the force-with-lease interaction beside the
     hook in README.
-  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at a063501
+  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at 3ce41f8
 
 [NOTE] zat.env-install.sh:76 — the installer sets `core.excludesfile` to the
 repo's ignore-global on every run, replacing any global ignore file the user
@@ -328,111 +320,72 @@ caller's unpushed commit subjects to api.openai.com and generativelanguage.googl
   Status: found 2026-10-01 at 379af38; last checked 2026-10-02 at c03a14c; carried, not re-checked
 ```
 
-First pass: no prior finding was resolved, and the mid-review ref-move NOTE was
-re-checked and still held. a063501 changed only comments in the hook, and 8f04e85
-committed the tree the prior post-fix pass checked, so that pass's resolutions apply
-to HEAD unchanged; they were not re-driven. Post-fix pass 1 (the four files after
-/codefix cycle 1): the option-injection WARN (the repo's remote and merge values
-reaching `git fetch` as options) and the lazy-fetch maintenance WARN (the lazy-fetch
-child running auto-maintenance and the repo's `core.fsmonitor` command) were
-resolved; the first pass's probes, re-run against that tree, ran no command, and the
-hook still warned. That pass opened the promisor-name WARN, which reaches the same
-lazy-fetch child through its arguments rather than its config: a gap the `-c` fix
-left, not a regression. The suite's option-shaped remote case runs its command
-against the committed hook and not against the working tree, so it guards that fix.
-Post-fix pass 2 (the four files after /codefix cycle 2, uncommitted on a063501):
-the promisor-name WARN is resolved. The working-tree hook skipped an option-shaped
-promisor named through `extensions.partialClone`, `remote.<name>.promisor`,
-`remote.<name>.partialclonefilter`, an included file, config.worktree, and a legacy
-`[remote.-x]` section, and ran nothing, while the a063501 hook still ran the
-command; an ordinary partial clone still warned. Each guard alone (the skip, or
-`GIT_NO_LAZY_FETCH=1`) stopped the three spellings on this host's git. With the skip
-removed the hook fetched and warned, so the suite's new partial-clone cases fail if
-the skip is dropped; only lint pins the export. The grep-dependency NOTE is new in
-this pass: the RISKY_KEYS skip has used the construct since 8f04e85 (f79334b used
-`grep -q`), and cycle 2's promisor skip copies it. The new comment at line 118,
-CLAUDE.md:37, and the lint label at tests/lint-skills.sh:2206 say only git 2.45 and
-later read `GIT_NO_LAZY_FETCH`; this host's Ubuntu git 2.34.1 (1:2.34.1-1ubuntu1.18)
-reads it through the distro's backport of the 2024 fix, so the text understates
-where the second guard applies (not a finding). The remaining 34 prior NOTEs are
-carried with their Status lines unchanged; their files are outside this scope.
+Resolved: the grep-dependency NOTE (hooks/session-start-upstream.sh:69-74, 82-87 at
+a063501). 3ce41f8 matches each scan's output with a bash `case` (lines 73-78 and
+86-94), so the hook runs no grep; tests/lint-skills.sh:2195-2221 pins the `case`
+lines and forbids a pipe to grep, and the suite runs both padded repos with a
+`grep -q` shim first on PATH (tests/test-session-start-upstream.sh:305-327,
+449-456). Against the HEAD hook with that shim first on PATH, the padded
+RISKY_KEYS repo and the padded option-shaped promisor repo were both skipped (no
+output, no command, origin/main unmoved); the 2 MB scan took 160 ms. The `case`
+patterns translate the old greps faithfully: the old promisor grep took any run of
+white space before the leading `-` and the new pattern takes one space, but a value
+that begins with white space reaches git's lazy fetch as an argument git does not
+read as an option. 71642c0 committed the tree the prior entry's second post-fix
+pass checked (the hook was 180 lines in both), so that pass's resolutions stand.
+The comment at line 125 and CLAUDE.md:37 still say only git 2.45 and later read
+`GIT_NO_LAZY_FETCH`, which understates where the second guard applies (this host's
+Ubuntu git 2.34.1 reads it through a distro backport); not a finding. The new
+test-suite NOTE predates this range: the `--global` writes arrived in f79334b
+(credential.helper, core.sshCommand) and a063501 (core.alternateRefsCommand). The
+remaining 34 NOTEs are carried with their Status lines unchanged; their files are
+outside this scope.
 
 ### Coverage
 
-All eight dimensions were reviewed for the four files at HEAD a063501; the working
+All eight dimensions were reviewed for the four files at HEAD 3ce41f8; the working
 tree was clean throughout.
 
-- Read in full: hooks/session-start-upstream.sh (155 lines),
-  tests/test-session-start-upstream.sh (388 lines), and CLAUDE.md (85 lines).
-  tests/lint-skills.sh: read its session-start section (lines 2148-2229) and its
-  `has`/`hasnt` helpers, and searched the whole file for constructs that run
-  repository content, reach the network, or write files (eval, source, `bash -c`,
-  `python3 -c`, curl, awk `system`, xargs, `find -exec`, `rm -rf`, redirections). It
-  runs only grep, sed, awk, jq, shellcheck (static), and PyYAML's `safe_load`, so
-  the rest was not read line by line.
-- Probes, all under the scratchpad (scripts in scripts-a063, data in new
-  probe-a063* directories), local file transport only, in a scratch HOME with
-  `GIT_CONFIG_NOSYSTEM=1`: the option-shaped remote name and merge value; a crafted
-  partial clone with `core.fsmonitor` and a low gc threshold, traced with
-  GIT_TRACE; a folder whose remote is a stand-in private repository; and a scratch
-  copy of the hook with `--end-of-options` and the three `-c` overrides, run
-  against the first two. No suite ran, no probe touched the live settings, git
-  config, or HOME, and no probe made a network call. One probe command (the first
-  remediation check, which also removed earlier scratch directories) was declined
-  by the permission system; it was redone as a narrower command that wrote a new
-  scratch copy and removed nothing.
-- Read-only string search of the Claude Code 2.1.330 binary for the git overrides
-  it passes to its own git calls. Which of its calls use them was not traced.
-- Considered, not a finding: the upstream name reaches the systemMessage, and a
-  refname may hold UTF-8 C1 characters (git forbids C0 and DEL in refnames, and jq
-  escapes those); git prints the same names raw in ordinary use.
-- Not verified: Windows and macOS; git after 2.34.1; the lazy-fetch chain over
-  https rather than a local path (the lazy fetch uses the same promisor remote, so
-  it should behave the same); the ssh and https legs of the remote-URL NOTE.
-- Post-fix pass 1: read the working-tree hook in full (163 lines) and the diffs to
-  CLAUDE.md (line 37), tests/lint-skills.sh (two new pins, lines 2205-2208, checked
-  against the hook text), and tests/test-session-start-upstream.sh (one new case,
-  lines 311-327). Probes under the scratchpad (scripts in scripts-postfix, data in
-  new probe-postfix-* directories), local file transport only, scratch HOME,
-  `GIT_CONFIG_NOSYSTEM=1`: the first pass's two probes against the working-tree
-  hook; a crafted partial clone naming an option-shaped promisor in three
-  spellings, traced with GIT_TRACE; the same against two scratch copies of the hook
-  (partial-clone keys added to RISKY_KEYS; `GIT_NO_LAZY_FETCH=1` exported), and the
-  first pass's lazy-fetch setup against the second; and the suite's new case, run
-  standalone against the committed and the working-tree hook. No suite ran, no
-  probe touched the live settings, git config, or HOME, and no probe made a network
-  call. Not verified in this pass: git other than 2.34.1 (so the unpatched-git leg
-  of the remote-URL NOTE), Windows, and macOS.
-- Post-fix pass 2: read the working-tree hook in full (180 lines) and the cycle-2
-  diffs to CLAUDE.md (line 37), tests/lint-skills.sh (lines 2201-2206; each new pin,
-  and the cycle-1 pins at 2211-2214, matched against the hook text with grep), and
-  tests/test-session-start-upstream.sh (header lines 23-25, the option-shaped remote
-  case at 313-329, and the partial-clone cases at 331-359). Probes under the
-  scratchpad (scripts in scripts-cyc2, data in new probe-cyc2-* directories), local
-  file transport only, scratch HOME, `GIT_CONFIG_NOSYSTEM=1`: the promisor-name
-  probe in seven variants against the a063501 hook (positive control) and the
-  working-tree hook; the same against scratch copies with one guard removed each;
-  the suite's padded RISKY_KEYS case and a padded promisor case with GNU grep,
-  ugrep, and a `grep -q` shim first on PATH; a scratch copy with both skips
-  rewritten as bash `case` matches; and the remote-URL copy probe. The live
-  settings.json was read for the SessionStart registration (`bash "<hook>"`,
-  timeout 15). No suite ran, no probe touched the live settings, git config, or
-  HOME, and no probe made a network call. Not verified: git other than 2.34.1, the
-  grep on macOS and in Git Bash.
-- Considered, not verified: a git whose `git fetch` reads `fetch.bundleURI` from
-  the repo's config gives the folder another source it chooses, and RISKY_KEYS
-  does not list that key. This host's git 2.34.1 has no bundle-URI support, so what
-  a local-path or https bundle URI would read, contact, or leave behind was not
-  checked.
+- Read in full: hooks/session-start-upstream.sh (187 lines),
+  tests/test-session-start-upstream.sh (587 lines), CLAUDE.md (85 lines; the range
+  changed only line 37), and the a063501..HEAD diffs of all four files.
+  tests/lint-skills.sh: read its helpers (lines 15-43) and its session-start
+  section (lines 2148-2254). The range changed nothing else in it, and the prior
+  scan's whole-file search for constructs that run repository content, reach the
+  network, or write files covers the rest.
+- Probe, under the scratchpad (script in scripts-3ce4, data in the new
+  probe-3ce4-recheck directory), local file transport only, scratch HOME,
+  `GIT_CONFIG_NOSYSTEM=1`: the padded RISKY_KEYS repo and the padded option-shaped
+  promisor repo with a `grep -q` shim first on PATH, and the remote-URL copy
+  against a stand-in private repository. No suite ran, no probe touched the live
+  settings, git config, or HOME, and no probe made a network call. A second probe,
+  of where `git config --global` writes under `XDG_CONFIG_HOME` and
+  `GIT_CONFIG_GLOBAL` with a scratch HOME, was declined by the permission system
+  and not retried; the test-suite NOTE rests on git-config(1) and git(1) as
+  installed here.
+- Considered, not a finding: the branch and upstream names reach Claude through
+  additionalContext, and a prepared folder chooses both, but refnames hold no
+  spaces, and the same folder's CLAUDE.md and project SessionStart hooks (which
+  hooks/README.md says run alongside this one) reach the session with far more
+  room. A merge value that carries a destination (`+refs/heads/x:refs/heads/y`)
+  reaches the fetch as a refspec after `--end-of-options`; it can write only refs
+  in the folder that set it. `GIT_CONFIG` in the user's environment points every
+  `git config` call in the hook at the file it names (git-config(1)), so the scans
+  would miss the repo's own keys, but the branch lookups at lines 57-58 read the
+  same file, and unless it names the branch's remote and merge the hook exits
+  before the fetch.
+- Not verified: git other than 2.34.1, Windows, and macOS; the network legs and
+  the unpatched-git leg of the remote-URL NOTE. `fetch.bundleURI`, which git
+  versions with bundle-URI support read from the repo's config during a fetch, is
+  not in RISKY_KEYS; this host's git predates bundle URIs, so what a repo-set value
+  would fetch or contact was not checked.
 
-Git history checked for secrets: `git log -p --text f79334b..HEAD` for the four
-files and `git log -p --text --follow -3` for hooks/session-start-upstream.sh,
-pattern-scanned for OpenAI, Google, GitHub, AWS, Slack, and Tailscale keys,
-private-key headers, and generic key/token/secret/password assignments. No hits.
-Post-fix passes 1 and 2: HEAD has not moved; the uncommitted diff of the four
-files was read in full each time, with no secrets. None of the four files carries a `diff` or `binary`
-attribute. PII: none in the four files; the test suite's only address is
-test@example.invalid.
+Git history checked for secrets: `git log -p --text a063501..HEAD` for the four
+files and `git log -p --text --follow -3 -- hooks/session-start-upstream.sh`,
+pattern-scanned for OpenAI, Anthropic, Google, GitHub, AWS, Slack, and Tailscale
+keys, private-key headers, and generic key/token/secret/password assignments. No
+hits. None of the four files carries a `diff` or `binary` attribute. PII: none in
+the four files; the suite's only address is test@example.invalid.
 
 ### Accepted Risks
 
@@ -517,12 +470,12 @@ test@example.invalid.
   above); /codereview external has no such check.
 
 ---
-*Prior review (2026-12-01, scope: paths, at f79334b, then post-fix on the tree
-committed as 8f04e85): the same four files for 5e6bfb8..f79334b; 0 BLOCK / 0 WARN /
-35 NOTE after two /codefix cycles, no secrets. It resolved the d400b50
-config-command WARN and the CLAUDE.md:79 pin-diff NOTE, and closed the three hook
-WARNs it opened (rev-list's lazy fetch reaching maintenance and `core.fsmonitor`, a
-repo alias reached through a helper-form URL, and repo `http.*` and per-remote proxy
-keys).*
+*Prior review (2026-12-01, scope: paths, at a063501, then post-fix on the tree
+committed as 71642c0): the same four files for f79334b..a063501; 0 BLOCK / 0 WARN /
+37 NOTE after two /codefix cycles, no secrets. It closed the three hook WARNs it
+opened (the repo's remote and merge values reaching `git fetch` as options, a
+partial clone's lazy-fetch child running maintenance and `core.fsmonitor`, and an
+option-shaped promisor name reaching git's own lazy fetch) and opened the
+grep-dependency NOTE this scan resolves.*
 
-<!-- SECURITY_META: {"date":"2026-12-01","commit":"a0635017e045622ece3fe29f9abaaf63cb0e60e3","scope":"paths","scanned_files":["CLAUDE.md","hooks/session-start-upstream.sh","tests/lint-skills.sh","tests/test-session-start-upstream.sh"],"block":0,"warn":0,"note":37} -->
+<!-- SECURITY_META: {"date":"2026-12-01","commit":"3ce41f8476b3aa75fee4b17a80fbc4c6aca7b167","scope":"paths","scanned_files":["CLAUDE.md","hooks/session-start-upstream.sh","tests/lint-skills.sh","tests/test-session-start-upstream.sh"],"block":0,"warn":0,"note":37} -->
