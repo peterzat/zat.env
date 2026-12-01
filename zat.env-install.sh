@@ -226,7 +226,9 @@ echo "    effortLevel: $(jq -r '.effortLevel' "${SETTINGS_FILE}"), per model: $(
 # cannot turn sync back on. To keep sync, set both keys to true, which Claude
 # Code treats as unset and //= leaves alone on re-runs. Turning sync off also
 # stops loading what already synced (Claude Code moves it to .trash/ under
-# ~/.claude/skills/ or ~/.claude/plugins/).
+# ~/.claude/skills/ or ~/.claude/plugins/). Anthropic's document skills and
+# skill-creator come back from a pinned commit of Anthropic's GitHub repo; see
+# "Anthropic's skills, pinned" below.
 jq '.syncClaudeAiSkills //= false | .syncClaudeAiPlugins //= false' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    syncClaudeAiSkills: $(jq -r '.syncClaudeAiSkills' "${SETTINGS_FILE}"), syncClaudeAiPlugins: $(jq -r '.syncClaudeAiPlugins' "${SETTINGS_FILE}") (set both to true to keep claude.ai sync)"
 
@@ -430,6 +432,34 @@ jq --arg cmd "${UPSTREAM_HOOK_COMMAND}" '
   }]
 ' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Added session-start upstream check (git config zat.fetchOnStart false turns it off per repo)"
+
+# --- Anthropic's skills, pinned ---
+# With claude.ai sync off (above), Anthropic's document skills and
+# skill-creator come from Anthropic's GitHub repo instead, at the commit pinned
+# in claude/marketplace/.claude-plugin/marketplace.json. Nothing an org
+# publishes on claude.ai arrives, and Anthropic's skills change only when this
+# repo moves the pin. Each step is a no-op when current; re-adding from a new
+# path repoints the marketplace after the repo moves, and the update steps move
+# installed plugins to a new pin. A failure warns and the install goes on: these
+# skills are a convenience, not part of the push gate.
+echo "==> Installing Anthropic's document skills and skill-creator (pinned)"
+MARKETPLACE_NAME="zat-env"
+ZAT_PLUGINS=(document-skills skill-creator)
+if ! command -v claude >/dev/null 2>&1; then
+  echo "    WARNING: claude is not on PATH, so they were skipped. Re-run after installing Claude Code."
+elif ! claude plugin marketplace add "$(winpath "${REPO_DIR}/claude/marketplace")" >/dev/null 2>&1 \
+    || ! claude plugin marketplace update "${MARKETPLACE_NAME}" >/dev/null 2>&1; then
+  echo "    WARNING: could not register the ${MARKETPLACE_NAME} marketplace, so they were skipped. Check: claude plugin marketplace list"
+else
+  for plugin in "${ZAT_PLUGINS[@]}"; do
+    if claude plugin install "${plugin}@${MARKETPLACE_NAME}" >/dev/null 2>&1 \
+        && claude plugin update "${plugin}@${MARKETPLACE_NAME}" >/dev/null 2>&1; then
+      echo "    ${plugin}@${MARKETPLACE_NAME} at $(claude plugin list --json 2>/dev/null | jq -r --arg id "${plugin}@${MARKETPLACE_NAME}" '.[] | select(.id == $id) | .version' | tr -d '\r')"
+    else
+      echo "    WARNING: could not install ${plugin}@${MARKETPLACE_NAME} (offline, or GitHub unreachable?). Re-run to retry."
+    fi
+  done
+fi
 
 # --- PATH check ---
 # The pre-push gate resolves `codereview-marker` by bare name and fails closed

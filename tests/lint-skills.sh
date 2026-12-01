@@ -2200,6 +2200,50 @@ fi
 has "${README}" "for at most ${FETCH_LIMIT:-X} seconds" \
   "README: states the hook's fetch bound"
 
+# --- Pinned Anthropic skills ---
+# With claude.ai sync off, Anthropic's document skills and skill-creator come
+# from claude/marketplace at one reviewed commit. A github source at the repo
+# root loaded all 19 of its skills into each plugin, so the git-subdir form and
+# the skill list are what keep the set to five. See CLAUDE.md.
+
+echo ""
+echo "==> Pinned Anthropic skills"
+
+MKT="${REPO_DIR}/claude/marketplace/.claude-plugin/marketplace.json"
+if jq -e . "${MKT}" >/dev/null 2>&1; then
+  pass "marketplace: catalog parses"
+else
+  fail "marketplace: catalog parses"
+fi
+mkt_check() {
+  # mkt_check <jq boolean expression> <label>
+  if jq -e "$1" "${MKT}" >/dev/null 2>&1; then pass "$2"; else fail "$2"; fi
+}
+mkt_check '[.plugins[].source.sha] | (length == 2) and (unique | length == 1) and (.[0] | test("^[0-9a-f]{40}$"))' \
+  "marketplace: both plugins pinned to one full commit SHA"
+mkt_check 'all(.plugins[]; .source.source == "git-subdir" and .source.url == "https://github.com/anthropics/skills.git")' \
+  "marketplace: every plugin is a git-subdir of anthropics/skills (a github source loads all 19 skills)"
+mkt_check '.plugins[] | select(.name == "document-skills") | .source.path == "skills" and .skills == ["./docx", "./pdf", "./pptx", "./xlsx"]' \
+  "marketplace: document-skills loads docx, pdf, pptx, xlsx only"
+mkt_check '.plugins[] | select(.name == "skill-creator") | .source.path == "skills/skill-creator" and (has("skills") | not)' \
+  "marketplace: skill-creator is rooted at its own directory"
+MKT_NAME=$(jq -r '.name' "${MKT}" 2>/dev/null)
+MKT_PLUGINS=$(jq -r '[.plugins[].name] | join(" ")' "${MKT}" 2>/dev/null)
+has "${INSTALL}" "^MARKETPLACE_NAME=\"${MKT_NAME:-MISSING}\"$" \
+  "install: marketplace name matches the catalog (${MKT_NAME:-?})"
+has "${INSTALL}" "^ZAT_PLUGINS=\\(${MKT_PLUGINS:-MISSING}\\)$" \
+  "install: plugin list matches the catalog (${MKT_PLUGINS:-?})"
+has "${INSTALL}" 'claude plugin marketplace add "\$\(winpath "\$\{REPO_DIR\}/claude/marketplace"\)"' \
+  "install: registers the marketplace from the repo path (Windows form via winpath)"
+has "${INSTALL}" 'claude plugin marketplace update "\$\{MARKETPLACE_NAME\}"' \
+  "install: rereads the catalog, so a moved pin is seen"
+has "${INSTALL}" 'claude plugin update "\$\{plugin\}@\$\{MARKETPLACE_NAME\}"' \
+  "install: moves installed plugins to the current pin"
+has "${INSTALL}" 'WARNING: could not install \$\{plugin\}@' \
+  "install: a failed plugin install warns and the install goes on"
+has "${README}" '`document-skills@zat-env`' \
+  "README: documents the pinned Anthropic skills"
+
 # --- Windows (Git Bash) ---
 # Each of these failed silently on Windows rather than loudly: an open gate,
 # copies instead of links, a duplicate include, external reviewers skipped as

@@ -1,0 +1,39 @@
+{
+  "name": "zat-env",
+  "owner": {
+    "name": "zat.env"
+  },
+  "metadata": {
+    "description": "Anthropic skills from anthropics/skills, pinned to one commit. Bump the sha in both entries together; see CLAUDE.md."
+  },
+  "plugins": [
+    {
+      "name": "document-skills",
+      "description": "Anthropic docx, pdf, pptx, and xlsx skills",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/anthropics/skills.git",
+        "path": "skills",
+        "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba"
+      },
+      "strict": false,
+      "skills": [
+        "./docx",
+        "./pdf",
+        "./pptx",
+        "./xlsx"
+      ]
+    },
+    {
+      "name": "skill-creator",
+      "description": "Anthropic skill-creator skill",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/anthropics/skills.git",
+        "path": "skills/skill-creator",
+        "sha": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba"
+      },
+      "strict": false
+    }
+  ]
+}
