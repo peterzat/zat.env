@@ -2198,10 +2198,20 @@ has "${UP_HOOK}" '^  \*\) exit 0 ;;$' \
   "upstream hook: a failed config read skips the repo rather than fetch unchecked"
 has "${UP_HOOK}" '^export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh$' \
   "upstream hook: refuses ext::, fd::, and remote helpers, whatever protocol.allow the repo sets"
+has "${UP_HOOK}" 'git config --show-scope --includes --get-regexp .\^\(remote\\\.-\.\*\|extensions\\\.partialclone\)\$.' \
+  "upstream hook: reads every scope for remote names and extensions.partialClone (a partial clone's lazy fetch passes the promisor name with no --end-of-options)"
+has "${UP_HOOK}" 'grep -E .\^\(local\|worktree\)\[\[:space:\]\]\+\(remote\\\.-\|extensions\\\.partialclone\[\[:space:\]\]\+-\). >/dev/null; then exit 0; fi' \
+  "upstream hook: skips a repo whose own config names a remote or promisor starting with -"
+has "${UP_HOOK}" '^export GIT_NO_LAZY_FETCH=1$' \
+  "upstream hook: no lazy fetch for the fetch and rev-list (second guard on the promisor-name skip, git 2.45+)"
 has "${UP_HOOK}" 'git -c core\.hooksPath=/dev/null rev-list --missing=allow-promisor ' \
   "upstream hook: rev-list runs none of the repo's git hooks and fetches no missing commit (a partial clone's lazy fetch runs maintenance)"
 has "${UP_HOOK}" '-c core\.alternateRefsCommand= ' \
   "upstream hook: the fetch runs no alternate-refs command"
+has "${UP_HOOK}" '^  -c core\.fsmonitor= -c gc\.auto=0 -c maintenance\.auto=false \\$' \
+  "upstream hook: a partial clone's lazy fetch (a child git --no-auto-maintenance misses) runs no maintenance or fsmonitor command"
+has "${UP_HOOK}" '--no-auto-maintenance --end-of-options "\$\{remote\}" "\$\{merge\}"' \
+  "upstream hook: the repo's remote and merge values follow --end-of-options (a value like --upload-pack=<cmd> is not an option)"
 has "${UP_HOOK}" '\*\[Pp\]\[Ll\]\[Ii\]\[Nn\]\[Kk\]\*\) export GIT_SSH_COMMAND="\$\{ssh_cmd\} -batch"' \
   "upstream hook: plink gets -batch (it rejects ssh's -o options)"
 has "${UP_HOOK}" 'systemMessage: \$msg' \

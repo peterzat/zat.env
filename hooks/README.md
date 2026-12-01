@@ -139,6 +139,8 @@ repo is worked on from several machines.
 manual `git fetch` would; this is the one hook here that changes repo state.
 It passes `--no-write-fetch-head` (a `git pull` running in another terminal
 reads FETCH_HEAD) and `--no-auto-maintenance`, and sets
+`core.fsmonitor=`, `gc.auto=0`, and `maintenance.auto=false` (a partial
+clone's lazy fetch runs in a child git the flag does not reach) and
 `core.hooksPath=/dev/null` for the fetch, so the repo's own git hooks do not
 run on every session start (a fetch runs `reference-transaction`). It needs git
 2.29 or later for those flags; on an older git the fetch fails and the hook
@@ -162,7 +164,13 @@ repo with its own aliases or http settings makes the same trade. The same keys i
 global config still apply, except `core.alternateRefsCommand`: the fetch clears
 it at every scope, so in a clone that borrows objects from another repo
 (`git clone --reference`) git fetches without reading that repo's refs. The
-fetch still works and the warning still shows. The fetch also sets
+fetch still works and the warning still shows. In a partial clone git can
+start its own lazy fetch, which passes the promisor's name as an argument
+with nothing ending option parsing, so the hook also skips a repo whose own
+config names a remote, or sets `extensions.partialClone`, starting with `-`
+(`--upload-pack=<cmd>` would run `<cmd>`), and sets `GIT_NO_LAZY_FETCH=1`,
+which git 2.45 and later honor. Partial clones with ordinary remote names
+still get the warning. The fetch also sets
 `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`, which outranks any
 `protocol.allow` the repo sets, so a remote or `url.*.insteadOf` rewrite to
 `ext::` or `fd::` is refused. Every other transport is refused too, remote

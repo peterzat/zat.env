@@ -20,6 +20,9 @@ set -uo pipefail
 #   - a global core.alternateRefsCommand does not run either, and a clone
 #     with alternates still gets its warning
 #   - a URL rewrite to ext:: runs nothing, even with protocol.allow=always
+#   - an option-shaped remote name (--upload-pack=<cmd>) runs nothing
+#   - a partial clone whose own config names a promisor starting with "-"
+#     is skipped; a partial clone with ordinary names still warns
 #   - with no payload, the hook works from its own directory
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -306,6 +309,54 @@ if [[ ! -e "${T}/globalaltrefs.ran" ]]; then
 else
   fail "a global core.alternateRefsCommand does not run for the fetch"
 fi
+
+# The remote and merge values come from the repo's config and cannot be in
+# RISKY_KEYS (every upstream sets them). A remote named --upload-pack=<cmd>
+# read as an option makes git run <cmd> to reach the merge value as a path.
+mkdir -p "${T}/optbin"
+printf '#!/bin/sh\ntouch "%s/optremote.ran"\nexit 1\n' "${T}" > "${T}/optbin/optremote-cmd"
+chmod +x "${T}/optbin/optremote-cmd"
+c=$(new_pair optremote)
+upstream_commits optremote 1
+git -C "${c}" config "remote.--upload-pack=optremote-cmd.url" "${T}/optremote-up"
+git -C "${c}" config "remote.--upload-pack=optremote-cmd.fetch" "+refs/heads/*:refs/remotes/origin/*"
+git -C "${c}" config branch.main.remote "--upload-pack=optremote-cmd"
+PATH="${T}/optbin:${PATH}" run_hook "${c}"
+if [[ ! -e "${T}/optremote.ran" ]]; then
+  pass "an option-shaped remote name is a name, not an option: no command runs"
+else
+  fail "an option-shaped remote name is a name, not an option: no command runs"
+fi
+
+# A partial clone's lazy fetch runs `git fetch <promisor-name>` itself, with
+# no --end-of-options. origin stays a promisor; origin/main points at a commit
+# no remote serves, so git tries the next promisor, whose option-shaped name
+# (from extensions.partialClone, remote.<name>.promisor, or
+# remote.<name>.partialclonefilter) runs a command.
+# new_partial <name>: a blob:none clone <name> of <name>-up, one upstream
+# commit behind. Prints the clone's path.
+new_partial() {
+  git init -q -b main "${T}/$1-up"
+  git -C "${T}/$1-up" config uploadpack.allowFilter true
+  printf 'a\n' > "${T}/$1-up/f"; git -C "${T}/$1-up" add f; git -C "${T}/$1-up" commit -qm c1
+  printf 'b\n' > "${T}/$1-up/f"; git -C "${T}/$1-up" commit -qam c2
+  git clone -q --filter=blob:none --single-branch -b main "file://${T}/$1-up" "${T}/$1"
+  printf 'c\n' > "${T}/$1-up/f"; git -C "${T}/$1-up" commit -qam c3
+  printf '%s' "${T}/$1"
+}
+c=$(new_partial partialplain)
+run_hook "${c}"
+expect_warning "1 commit behind origin/main" "partial clone with ordinary promisor names: still warns"
+for v in partialclone promisor partialclonefilter; do
+  c=$(new_partial "pc${v}")
+  printf '%s\n' 1111111111111111111111111111111111111111 > "${c}/.git/refs/remotes/origin/main"
+  name="--upload-pack=touch ${T}/pc${v}.ran; git-upload-pack"
+  case "${v}" in
+    partialclone) git -C "${c}" config extensions.partialClone "${name}" ;;
+    *) git -C "${c}" config "remote.${name}.${v}" "$([[ ${v} == promisor ]] && echo true || echo blob:none)" ;;
+  esac
+  expect_skipped "${c}" "${T}/pc${v}.ran" "option-shaped promisor name (${v}): skipped"
+done
 
 c=$(new_pair extrewrite)
 upstream_commits extrewrite 1

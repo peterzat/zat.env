@@ -13,7 +13,8 @@ set -uo pipefail
 # with no upstream or a local one, when up to date or only ahead, when the
 # fetch fails or runs past FETCH_LIMIT_S, in a repo that opted out with
 # `git config zat.fetchOnStart false`, and in a repo whose own config sets a
-# command the fetch would run (see RISKY_KEYS). It prints no remote URL.
+# command the fetch would run (see RISKY_KEYS) or names a remote starting
+# with "-". It prints no remote URL.
 #
 # Claude's first reply waits for SessionStart hooks, so the fetch is bounded
 # here rather than by the registration's timeout. The fetch is this hook's one
@@ -72,6 +73,19 @@ case $? in
   *) exit 0 ;;
 esac
 
+# A partial clone's lazy fetch runs `git fetch <promisor-name>` with nothing
+# ending option parsing, and the name comes from the repo's config, so a
+# promisor named --upload-pack=<cmd> runs <cmd>. No legitimate remote name
+# starts with "-", so skip a repo whose own config (scopes as above) names a
+# remote, or sets extensions.partialClone, that way. Other partial clones keep
+# their warning.
+promisor="$(git config --show-scope --includes --get-regexp '^(remote\.-.*|extensions\.partialclone)$' 2>/dev/null)"
+case $? in
+  0) if printf '%s\n' "${promisor}" | grep -E '^(local|worktree)[[:space:]]+(remote\.-|extensions\.partialclone[[:space:]]+-)' >/dev/null; then exit 0; fi ;;
+  1) ;;
+  *) exit 0 ;;
+esac
+
 # No prompts. GIT_TERMINAL_PROMPT=0 stops git asking on the terminal, but git
 # tries an askpass program first (GIT_ASKPASS, which an editor's terminal may
 # set), and Git Credential Manager can open a window. Stored credentials and
@@ -100,6 +114,9 @@ export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=true
 # fd:: is refused, and so is every remote helper (codecommit::, gcrypt::,
 # persistent-https): a repo whose upstream uses one gets no warning.
 export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh
+# A second guard on the promisor-name skip above: no lazy fetch at all, for the
+# fetch and rev-list. Only git 2.45 and later read it.
+export GIT_NO_LAZY_FETCH=1
 
 # --no-write-fetch-head and --no-auto-maintenance need git 2.29; an older git
 # rejects them, the fetch fails, and the hook stays silent.
@@ -107,9 +124,17 @@ export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh
 # it clears the user's own value too. Only a clone that borrows objects from
 # another repo (clone --reference) runs it; there git fetches without reading
 # that repo's refs, and the fetch still succeeds.
+# In a partial clone the fetch can lazy-fetch a missing commit in a child git
+# that --no-auto-maintenance does not reach; -c values do, so the fsmonitor,
+# gc.auto, and maintenance.auto settings keep that child's maintenance (and
+# the repo's core.fsmonitor command it would run) off.
+# The remote and merge values come from the repo's config, so they follow
+# --end-of-options: a value such as --upload-pack=<cmd> is then a name, not
+# an option.
 git -c core.hooksPath=/dev/null -c core.alternateRefsCommand= \
+  -c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false \
   fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head \
-  --no-auto-maintenance "${remote}" "${merge}" \
+  --no-auto-maintenance --end-of-options "${remote}" "${merge}" \
   </dev/null >/dev/null 2>&1 &
 pid=$!
 
