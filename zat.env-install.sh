@@ -312,7 +312,7 @@ fi
 # tr: the native Windows jq ends each line with CRLF, and a CR left on a path
 # makes a live hook look missing.
 STALE_HOOKS=""
-for event in PreToolUse PostToolUse; do
+for event in PreToolUse PostToolUse SessionStart; do
   while IFS= read -r cmd; do
     # Extract the script path from "bash /path/to/script.sh" or
     # "bash \"/path/to/script.sh\"" (quoted so a path with a space survives).
@@ -408,6 +408,28 @@ jq --arg cmd "${PLAN_EXIT_HOOK_COMMAND}" '
   }]
 ' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Added post-ExitPlanMode /spec plan reminder hook"
+
+# Remove any existing session-start-upstream entry, then add the current
+# version. It fetches the branch's upstream at session start and warns when the
+# clone is behind or has diverged. Claude's first reply waits for SessionStart
+# hooks, so it fires on startup and resume only: clear and fork come minutes
+# into a session on the same machine, and compact mid-task. The script bounds
+# its own fetch; the timeout is a backstop. See hooks/README.md.
+UPSTREAM_HOOK_COMMAND="bash \"${REPO_DIR}/hooks/session-start-upstream.sh\""
+jq --arg cmd "${UPSTREAM_HOOK_COMMAND}" '
+  .hooks //= {} |
+  .hooks.SessionStart //= [] |
+  .hooks.SessionStart = [.hooks.SessionStart[] | select(.hooks | map(.command // "" | test("session-start-upstream")) | any | not)] |
+  .hooks.SessionStart += [{
+    "matcher": "startup|resume",
+    "hooks": [{
+      "type": "command",
+      "command": $cmd,
+      "timeout": 15
+    }]
+  }]
+' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+echo "    Added session-start upstream check (git config zat.fetchOnStart false turns it off per repo)"
 
 # --- PATH check ---
 # The pre-push gate resolves `codereview-marker` by bare name and fails closed

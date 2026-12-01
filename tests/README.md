@@ -90,6 +90,26 @@ Feeds PreToolUse payloads to `hooks/allow-venv-source.sh` and checks its decisio
 | No `permission_mode` field | `allow`, the behavior before auto mode existed |
 | Unrelated commands, `;` chains, other venv paths, empty command | No decision |
 
+## Automated: `test-session-start-upstream.sh`
+
+```bash
+tests/test-session-start-upstream.sh
+```
+
+Runs `hooks/session-start-upstream.sh` against clones of local repos in a temp directory, with the user's git config kept out:
+
+| Case | Expected |
+|------|----------|
+| Clone behind its upstream (one commit, several) | One JSON object: `systemMessage` with the count and upstream, `additionalContext` that tells Claude not to pull unless asked |
+| Clone that has diverged | Both counts in the `systemMessage` |
+| No payload on stdin | Works from the directory it was started in |
+| Not a work tree, missing cwd, up to date, only ahead, no upstream, detached HEAD | Silent, exit 0 |
+| `zat.fetchOnStart false` | Silent, and the remote-tracking ref does not move (no fetch) |
+| Fetch fails | Silent, exit 0 |
+| Repo with `core.hooksPath` and a `reference-transaction` hook | Still warns; the hook does not run; no FETCH_HEAD written |
+| SSH remote that never answers | Silent, cut off at the 4-second bound |
+| `core.sshCommand` or `GIT_SSH_COMMAND` set | Kept, with `-o BatchMode=yes` added |
+
 ## Manual: scenario traces after skill changes
 
 These flows have had bugs and cannot be verified by grep. Walk through them after changing skill logic.

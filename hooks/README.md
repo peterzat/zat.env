@@ -106,6 +106,46 @@ judgment about whether the work is "non-trivial enough" to spec belongs to the
 user and the main-context Claude, not to a shell script trying to measure plan
 size. Always-firing keeps the contract simple.
 
+## session-start-upstream.sh
+
+Warns at session start when the clone is behind its upstream. A session on a
+stale clone works from old files, and the conflict shows only at push time,
+often in append-only records such as CODEREVIEW.md. It matters most when one
+repo is worked on from several machines.
+
+**How it works:**
+1. Fires as a `SessionStart` hook with matcher `startup|resume`. Claude's first
+   reply waits for SessionStart hooks, so it skips `clear` and `fork` (minutes
+   into a session on the same machine) and `compact` (mid-task)
+2. Does nothing outside a git work tree, on a detached HEAD, when the branch
+   has no upstream or a local one, or in a repo with
+   `git config zat.fetchOnStart false`
+3. Fetches only the upstream branch and kills the fetch after 4 seconds
+   (`timeout(1)` is missing on stock macOS). It never prompts:
+   `GIT_TERMINAL_PROMPT=0`, no askpass program or Git Credential Manager
+   window, and `-o BatchMode=yes` added to the ssh command git would use.
+   Stored credentials and ssh agents still work. A failed or slow fetch is
+   silent
+4. Compares HEAD with the upstream. When it is behind or has diverged, the hook
+   returns a `systemMessage` the user sees ("This clone is 3 commits behind
+   origin/main. Pull before working.") and `additionalContext` that gives
+   Claude the same state and tells it not to pull, merge, or rebase unless the
+   user asks. Plain stdout would reach Claude only. Up to date and ahead-only
+   are silent. No remote URL is printed
+
+**Side effects.** The fetch updates the upstream's remote-tracking ref, as a
+manual `git fetch` would; this is the one hook here that changes repo state.
+It passes `--no-write-fetch-head` (a `git pull` running in another terminal
+reads FETCH_HEAD) and `--no-auto-maintenance`, and sets
+`core.hooksPath=/dev/null` for the fetch, so the repo's own git hooks do not
+run on every session start (a fetch runs `reference-transaction`). It needs git
+2.29 or later for those flags; on an older git the fetch fails and the hook
+stays silent.
+
+User and project SessionStart hooks merge and run in parallel, so a project's
+own SessionStart hook runs alongside this one. Behavior is covered by
+`tests/test-session-start-upstream.sh`.
+
 ## Installing Hooks
 
 Hooks are installed automatically by `zat.env-install.sh`. The install script

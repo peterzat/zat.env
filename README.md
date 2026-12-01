@@ -223,6 +223,7 @@ The repo stays at `~/src/zat.env/` and remains part of the live system after ins
 - `~/.claude/settings.json` gets hook entries for `hooks/pre-push-codereview.sh` (codereview gate) and `hooks/allow-venv-source.sh` (venv activation auto-approve outside auto mode; in auto mode it makes no decision). Stale hook entries (pointing at scripts removed from the repo) are pruned automatically.
 - `~/.claude/settings.json` gets a permissions block (defaultMode, allow list for common dev commands, and a small deny list). The allow list is replaced on each install to prevent session-accumulated cruft; hand-added deny entries are preserved, as are `permissions.ask`, `disableBypassPermissionsMode`, `disableAutoMode`, `blockReadsOutsideWorkingDirectories`, and `blockWritesOutsideWorkingDirectories` when set. The deny list is a speed bump, not a security boundary: entries are prefix matches, and the allow list grants general-purpose interpreters (`python3`, `node`, `make`, `git -c`). Install also sets `autoMode.classifyAllShell`, so in auto mode (the default) every shell command, including those, goes through the auto-mode classifier instead of being pre-approved by the allow list; in the other permission modes the allow list still runs them unprompted. Other `autoMode` keys are left alone.
 - `~/.claude/settings.json` gets `autoUpdatesChannel` set to `stable`, only when unset, so a choice made in `/config` survives re-runs. On the default channel Claude Code updates itself as soon as a release ships; stable is typically about a week old and skips releases with major regressions. A new model can need a newer version than stable serves, so move to `latest` in `/config` to use it right away. Switching an install that is ahead of stable moves it back to the stable version: this machine went from 2.1.317 to 2.1.311, which predates Claude Code's fix for running Bash hooks on the Monitor tool's commands, so the pre-push gate also registers for Monitor directly. This does not protect the binary itself, which anything running as your account can replace.
+- `~/.claude/settings.json` gets a `SessionStart` hook, `hooks/session-start-upstream.sh`, for repos worked on from several machines. On startup and resume it fetches the current branch's upstream, for at most 4 seconds and without prompting, and when the clone is behind or has diverged it tells you and Claude (Claude is told not to pull unless asked). Otherwise it is silent, offline included. The fetch updates the remote-tracking ref and nothing else, and runs none of the repo's git hooks. Claude's first reply waits for it, so a slow remote costs up to 4 seconds; `git config zat.fetchOnStart false` turns it off in a repo.
 - `~/.claude/settings.json` gets `syncClaudeAiSkills` and `syncClaudeAiPlugins` set to `false`, only when unset. With sync on, a session signed in to claude.ai downloads the skills and plugins enabled for that account, unreviewed, on every machine where the account signs in, while the skills this harness runs are the ones reviewed in this repo. Claude Code honors only `false`, and a `false` in user settings applies to every project: a project's settings cannot turn sync back on. To keep sync, set both keys to `true`, which Claude Code treats as unset and re-runs leave alone. The run that turns sync off also stops Claude Code loading what already synced, which it moves to `.trash/` under `~/.claude/skills/` or `~/.claude/plugins/`. Plugins an organization marks as required still load.
 
 **Re-run `zat.env-install.sh` when:**
@@ -748,7 +749,8 @@ Post-install layout (annotated):
 │       │   ├── README.md             # Hook documentation
 │       │   ├── allow-venv-source.sh  # Auto-approves venv activation past safety prompt (not in auto mode)
 │       │   ├── post-tool-exit-plan-mode.sh  # Reminds user to use /spec plan after exiting plan mode
-│       │   └── pre-push-codereview.sh  # Blocks git push without prior codereview
+│       │   ├── pre-push-codereview.sh  # Blocks git push without prior codereview
+│       │   └── session-start-upstream.sh  # Warns at session start when the clone is behind its upstream
 │       ├── tests/
 │       │   ├── README.md                  # Test documentation: lint checks and manual scenario traces
 │       │   ├── run-all.sh                 # Run all test suites with combined summary
@@ -757,7 +759,8 @@ Post-install layout (annotated):
 │       │   ├── test-pre-push-hook.sh      # Pre-push hook behavioral tests
 │       │   ├── test-spec-backlog-apply.sh # spec-backlog-apply.sh manifest parser tests
 │       │   ├── test-codereview-marker.sh  # codereview-marker hash/write/base/surface/path tests
-│       │   └── test-allow-venv-hook.sh    # allow-venv-source.sh decision tests per permission mode
+│       │   ├── test-allow-venv-hook.sh    # allow-venv-source.sh decision tests per permission mode
+│       │   └── test-session-start-upstream.sh  # session-start-upstream.sh warnings, silence, and fetch side effects
 │
 ├── .bashrc                           # Updated: PATH, CUDA_HOME, PIP_REQUIRE_VIRTUALENV
 ├── .tmux.conf                        # Mouse, scrollback, window numbering

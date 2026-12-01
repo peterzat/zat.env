@@ -2145,6 +2145,61 @@ has "${HOOK}" "wait for its final" \
 has "${SKILLS}/codereview/SKILL.md" "ending your turn is how you" \
   "codereview: ending the turn while children run is how the fork waits"
 
+# --- Session-start upstream check ---
+# The one hook that changes repo state, on every session start in every repo.
+# Claude's first reply waits for SessionStart hooks, so each guard below keeps
+# it bounded, quiet, and free of the repo's own code. Behavior is covered by
+# tests/test-session-start-upstream.sh.
+
+echo ""
+echo "==> Session-start upstream check"
+
+UP_HOOK="${REPO_DIR}/hooks/session-start-upstream.sh"
+INSTALL="${REPO_DIR}/zat.env-install.sh"
+has "${INSTALL}" 'UPSTREAM_HOOK_COMMAND="bash \\"\$\{REPO_DIR\}/hooks/session-start-upstream\.sh\\""' \
+  "install: registers the session-start upstream hook"
+has "${INSTALL}" '"matcher": "startup\|resume"' \
+  "install: upstream hook fires on startup and resume only (clear, fork, compact would add a fetch mid-session)"
+has "${INSTALL}" '^for event in PreToolUse PostToolUse SessionStart; do$' \
+  "install: stale-hook pruning covers SessionStart"
+has "${UP_HOOK}" 'zat\.fetchOnStart' \
+  "upstream hook: per-repo opt-out"
+has "${README}" 'git config zat\.fetchOnStart false' \
+  "README: documents the per-repo opt-out"
+has "${UP_HOOK}" '^git -c core\.hooksPath=/dev/null' \
+  "upstream hook: the fetch runs none of the repo's git hooks"
+has "${UP_HOOK}" '--no-write-fetch-head' \
+  "upstream hook: the fetch leaves FETCH_HEAD to the user's own pulls"
+has "${UP_HOOK}" '--no-auto-maintenance' \
+  "upstream hook: the fetch runs no maintenance"
+has "${UP_HOOK}" '^export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=true$' \
+  "upstream hook: no credential prompt or window"
+has "${UP_HOOK}" 'GIT_SSH_COMMAND="\$\{ssh_cmd\} -o BatchMode=yes' \
+  "upstream hook: BatchMode added to the user's ssh command, not substituted for it"
+has "${UP_HOOK}" 'kill "\$\{pid\}"' \
+  "upstream hook: kills a fetch that runs past the bound"
+has "${UP_HOOK}" 'systemMessage: \$msg' \
+  "upstream hook: the warning reaches the user (plain stdout reaches Claude only)"
+has "${UP_HOOK}" 'Do not pull, merge, or rebase unless the user asks' \
+  "upstream hook: Claude is told the state, not asked to pull"
+hasnt "${UP_HOOK}" 'get-url|ls-remote' \
+  "upstream hook: prints no remote URL"
+hasnt "${UP_HOOK}" '<<<' \
+  "upstream hook: no here-strings (see the Windows section)"
+has "${REPO_DIR}/tests/run-all.sh" 'test-session-start-upstream\.sh' \
+  "run-all: runs the upstream hook suite"
+# The script's own bound must sit well inside the registration's timeout, which
+# is only a backstop, and README must state the bound users wait for.
+FETCH_LIMIT=$(sed -nE 's/^FETCH_LIMIT_S=([0-9]+)$/\1/p' "${UP_HOOK}")
+UP_TIMEOUT=$(awk '/^UPSTREAM_HOOK_COMMAND=/{p=1} p && /"timeout":/{gsub(/[^0-9]/,""); print; exit}' "${INSTALL}")
+if [[ -n "${FETCH_LIMIT}" && -n "${UP_TIMEOUT}" ]] && (( UP_TIMEOUT >= FETCH_LIMIT + 5 )); then
+  pass "install: upstream hook timeout (${UP_TIMEOUT}s) is a backstop past the script's bound (${FETCH_LIMIT}s)"
+else
+  fail "install: upstream hook timeout (${UP_TIMEOUT:-?}s) must be at least the script's bound (${FETCH_LIMIT:-?}s) plus 5"
+fi
+has "${README}" "for at most ${FETCH_LIMIT:-X} seconds" \
+  "README: states the hook's fetch bound"
+
 # --- Windows (Git Bash) ---
 # Each of these failed silently on Windows rather than loudly: an open gate,
 # copies instead of links, a duplicate include, external reviewers skipped as
