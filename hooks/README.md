@@ -118,14 +118,16 @@ repo is worked on from several machines.
    reply waits for SessionStart hooks, so it skips `clear` and `fork` (minutes
    into a session on the same machine) and `compact` (mid-task)
 2. Does nothing outside a git work tree, on a detached HEAD, when the branch
-   has no upstream or a local one, or in a repo with
-   `git config zat.fetchOnStart false`
-3. Fetches only the upstream branch and kills the fetch after 4 seconds
-   (`timeout(1)` is missing on stock macOS). It never prompts:
-   `GIT_TERMINAL_PROMPT=0`, no askpass program or Git Credential Manager
-   window, and `-o BatchMode=yes` added to the ssh command git would use.
-   Stored credentials and ssh agents still work. A failed or slow fetch is
-   silent
+   has no upstream or a local one, in a repo with
+   `git config zat.fetchOnStart false`, or in a repo whose own config sets a
+   command the fetch would run (see Repo config below)
+3. Fetches only the upstream branch and kills the fetch after at most 4
+   seconds of wall time (`timeout(1)` is missing on stock macOS). It never
+   prompts: `GIT_TERMINAL_PROMPT=0`, no askpass program or Git Credential
+   Manager window, and `-o BatchMode=yes` added to the ssh command git would
+   use (`-batch` for plink). Stored credentials, credential helpers, and ssh
+   agents still work; an askpass program that supplies a token without asking
+   is bypassed too. A failed or slow fetch is silent
 4. Compares HEAD with the upstream. When it is behind or has diverged, the hook
    returns a `systemMessage` the user sees ("This clone is 3 commits behind
    origin/main. Pull before working.") and `additionalContext` that gives
@@ -141,6 +143,20 @@ reads FETCH_HEAD) and `--no-auto-maintenance`, and sets
 run on every session start (a fetch runs `reference-transaction`). It needs git
 2.29 or later for those flags; on an older git the fetch fails and the hook
 stays silent.
+
+**Repo config.** Stopping git hooks is not enough on its own: a fetch obeys
+the repo's own `.git/config`, and some keys there name a command to run. A
+folder unpacked from someone else's archive brings its own `.git`, and Claude
+Code asks no trust question under a parent folder already trusted, so a session
+started there would run that command unasked. The hook therefore skips any repo
+whose local or worktree config, includes followed, sets `core.sshCommand`,
+`core.gitProxy`, `core.alternateRefsCommand`, `remote.<name>.uploadpack`, or a
+credential helper. Such a repo gets no warning; a deploy key set in one repo's
+own `core.sshCommand` is the common legitimate case. The same keys in your
+global config still apply. The fetch also sets
+`GIT_ALLOW_PROTOCOL=file:http:https:ssh`, which outranks any `protocol.allow`
+the repo sets, so a remote or `url.*.insteadOf` rewrite to `ext::` or `fd::` is
+refused.
 
 User and project SessionStart hooks merge and run in parallel, so a project's
 own SessionStart hook runs alongside this one. Behavior is covered by

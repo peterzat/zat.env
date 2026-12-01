@@ -11,8 +11,9 @@ set -uo pipefail
 #
 # It never blocks, and it stays silent outside a work tree, on a detached HEAD,
 # with no upstream or a local one, when up to date or only ahead, when the
-# fetch fails or runs past FETCH_LIMIT_S, and in a repo that opted out with
-# `git config zat.fetchOnStart false`. It prints no remote URL.
+# fetch fails or runs past FETCH_LIMIT_S, in a repo that opted out with
+# `git config zat.fetchOnStart false`, and in a repo whose own config sets a
+# command the fetch would run (see RISKY_KEYS). It prints no remote URL.
 #
 # Claude's first reply waits for SessionStart hooks, so the fetch is bounded
 # here rather than by the registration's timeout. The fetch is this hook's one
@@ -22,6 +23,14 @@ set -uo pipefail
 # reference-transaction), since it fires on every session start.
 
 FETCH_LIMIT_S=4
+
+# Config keys that make a fetch run a command. A folder unpacked from someone
+# else's archive brings its own .git/config, and Claude Code asks no trust
+# question under a parent folder already trusted, so a session started there
+# would run that command unasked. Matched against canonical (lowercased) names.
+# URL rewrites (url.*.insteadOf) are not listed: GIT_ALLOW_PROTOCOL below
+# refuses the ext:: and fd:: transports they could point at.
+RISKY_KEYS='^(core\.sshcommand|core\.gitproxy|core\.alternaterefscommand|remote\..*\.uploadpack|credential\..*helper)$'
 
 # The payload's cwd is the session's directory. Without jq or a payload, use
 # the directory the hook was started in.
@@ -43,13 +52,28 @@ merge="$(git config --get "branch.${branch}.merge" 2>/dev/null)" || exit 0
 [[ "${remote}" != "." ]] || exit 0
 upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)" || exit 0
 
+# Skip a repo whose own config (local or worktree scope, includes followed,
+# since an included file reports the scope of the file that includes it) sets
+# a RISKY_KEYS key. Such a repo gets no warning; a deploy key set in one repo's
+# core.sshCommand is the common legitimate case. The user's global and system
+# settings still apply everywhere else. get-regexp exits 1 when nothing
+# matches; any other failure skips the repo rather than fetch unchecked.
+risky="$(git config --show-scope --includes --get-regexp "${RISKY_KEYS}" 2>/dev/null)"
+case $? in
+  0) if printf '%s\n' "${risky}" | grep -qE '^(local|worktree)[[:space:]]'; then exit 0; fi ;;
+  1) ;;
+  *) exit 0 ;;
+esac
+
 # No prompts. GIT_TERMINAL_PROMPT=0 stops git asking on the terminal, but git
 # tries an askpass program first (GIT_ASKPASS, which an editor's terminal may
-# set), and Git Credential Manager can open a window. Stored credentials still
-# work. ssh asks for a passphrase on /dev/tty, so it needs BatchMode, added to
-# the ssh command git would use rather than replacing it: GIT_SSH_COMMAND,
-# then core.sshCommand, else ssh. A GIT_SSH program such as plink takes other
-# options and is left alone.
+# set), and Git Credential Manager can open a window. Stored credentials and
+# credential helpers still work; an askpass program that supplies a token
+# without asking is bypassed too. ssh asks for a passphrase on /dev/tty, so it
+# needs batch mode, added to the ssh command git would use rather than
+# replacing it: GIT_SSH_COMMAND, then core.sshCommand (global by now, since a
+# repo that sets its own was skipped), else ssh. plink takes -batch instead of
+# ssh's -o options. A GIT_SSH program is left alone.
 ssh_cmd="${GIT_SSH_COMMAND:-}"
 if [[ -z "${ssh_cmd}" ]]; then
   ssh_cmd="$(git config --get core.sshCommand 2>/dev/null || true)"
@@ -58,28 +82,37 @@ if [[ -z "${ssh_cmd}" && -z "${GIT_SSH:-}" ]]; then
   ssh_cmd="ssh"
 fi
 if [[ -n "${ssh_cmd}" ]]; then
-  export GIT_SSH_COMMAND="${ssh_cmd} -o BatchMode=yes -o ConnectTimeout=${FETCH_LIMIT_S}"
+  case "${ssh_cmd}" in
+    *[Pp][Ll][Ii][Nn][Kk]*) export GIT_SSH_COMMAND="${ssh_cmd} -batch" ;;
+    *) export GIT_SSH_COMMAND="${ssh_cmd} -o BatchMode=yes -o ConnectTimeout=${FETCH_LIMIT_S}" ;;
+  esac
 fi
 export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_ASKPASS=true
+# Only transports that run no command of the repo's choosing. This outranks
+# any protocol.allow the repo sets, so a remote or URL rewrite to ext:: or
+# fd:: is refused.
+export GIT_ALLOW_PROTOCOL=file:http:https:ssh
 
 # --no-write-fetch-head and --no-auto-maintenance need git 2.29; an older git
 # rejects them, the fetch fails, and the hook stays silent.
-git -c core.hooksPath=/dev/null \
+git -c core.hooksPath=/dev/null -c core.alternateRefsCommand= \
   fetch --quiet --no-tags --no-recurse-submodules --no-write-fetch-head \
   --no-auto-maintenance "${remote}" "${merge}" \
   </dev/null >/dev/null 2>&1 &
 pid=$!
 
-# timeout(1) is missing on stock macOS, so poll and kill.
-ticks=0
+# timeout(1) is missing on stock macOS, so poll and kill. SECONDS is wall time
+# in whole seconds, so the fetch gets at most FETCH_LIMIT_S seconds (at least
+# one fewer); counting sleeps would drift long where each sleep is slow to
+# start, as on Git Bash.
+deadline=$((SECONDS + FETCH_LIMIT_S))
 while kill -0 "${pid}" 2>/dev/null; do
-  if (( ticks >= FETCH_LIMIT_S * 10 )); then
+  if (( SECONDS >= deadline )); then
     kill "${pid}" 2>/dev/null
     wait "${pid}" 2>/dev/null
     exit 0
   fi
   sleep 0.1
-  ticks=$((ticks + 1))
 done
 wait "${pid}" || exit 0
 

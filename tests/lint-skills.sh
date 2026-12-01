@@ -2148,8 +2148,12 @@ has "${SKILLS}/codereview/SKILL.md" "ending your turn is how you" \
 # --- Session-start upstream check ---
 # The one hook that changes repo state, on every session start in every repo.
 # Claude's first reply waits for SessionStart hooks, so each guard below keeps
-# it bounded, quiet, and free of the repo's own code. Behavior is covered by
-# tests/test-session-start-upstream.sh.
+# it bounded and quiet. A fetch obeys the repo's own config, which can name
+# commands to run (an ssh command, an upload-pack, a credential helper), and
+# a folder unpacked from someone else's archive brings its own; core.hooksPath
+# stops only git hooks. So the hook skips a repo whose local or worktree config
+# sets such a key and refuses the ext:: and fd:: transports. Behavior is
+# covered by tests/test-session-start-upstream.sh.
 
 echo ""
 echo "==> Session-start upstream check"
@@ -2178,6 +2182,26 @@ has "${UP_HOOK}" 'GIT_SSH_COMMAND="\$\{ssh_cmd\} -o BatchMode=yes' \
   "upstream hook: BatchMode added to the user's ssh command, not substituted for it"
 has "${UP_HOOK}" 'kill "\$\{pid\}"' \
   "upstream hook: kills a fetch that runs past the bound"
+has "${UP_HOOK}" 'deadline=\$\(\(SECONDS \+ FETCH_LIMIT_S\)\)' \
+  "upstream hook: the bound is wall time, not a count of sleeps"
+# Fixed string: each key here names a command a fetch can run.
+if grep -qxF "RISKY_KEYS='^(core\.sshcommand|core\.gitproxy|core\.alternaterefscommand|remote\..*\.uploadpack|credential\..*helper)\$'" "${UP_HOOK}"; then
+  pass "upstream hook: RISKY_KEYS covers sshCommand, gitProxy, alternateRefsCommand, uploadpack, credential helpers"
+else
+  fail "upstream hook: RISKY_KEYS covers sshCommand, gitProxy, alternateRefsCommand, uploadpack, credential helpers"
+fi
+has "${UP_HOOK}" 'git config --show-scope --includes --get-regexp "\$\{RISKY_KEYS\}"' \
+  "upstream hook: reads every scope, includes followed, to find the repo's own keys"
+has "${UP_HOOK}" "grep -qE '\^\(local\|worktree\)\[\[:space:\]\]'; then exit 0; fi" \
+  "upstream hook: skips a repo whose local or worktree config sets a risky key"
+has "${UP_HOOK}" '^  \*\) exit 0 ;;$' \
+  "upstream hook: a failed config read skips the repo rather than fetch unchecked"
+has "${UP_HOOK}" '^export GIT_ALLOW_PROTOCOL=file:http:https:ssh$' \
+  "upstream hook: refuses ext:: and fd:: transports, whatever protocol.allow the repo sets"
+has "${UP_HOOK}" '-c core\.alternateRefsCommand= ' \
+  "upstream hook: the fetch runs no alternate-refs command"
+has "${UP_HOOK}" '\*\[Pp\]\[Ll\]\[Ii\]\[Nn\]\[Kk\]\*\) export GIT_SSH_COMMAND="\$\{ssh_cmd\} -batch"' \
+  "upstream hook: plink gets -batch (it rejects ssh's -o options)"
 has "${UP_HOOK}" 'systemMessage: \$msg' \
   "upstream hook: the warning reaches the user (plain stdout reaches Claude only)"
 has "${UP_HOOK}" 'Do not pull, merge, or rebase unless the user asks' \

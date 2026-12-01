@@ -10,8 +10,11 @@ set -uo pipefail
 #     zat.fetchOnStart false (which also skips the fetch), a failed fetch
 #   - the fetch writes no FETCH_HEAD and runs none of the repo's git hooks
 #   - a remote that never answers is cut off at the hook's bound
-#   - BatchMode is added to core.sshCommand and GIT_SSH_COMMAND, not
-#     substituted for them
+#   - BatchMode is added to a global core.sshCommand and GIT_SSH_COMMAND,
+#     not substituted for them; plink gets -batch
+#   - a repo whose own config (local, included, or worktree) sets a command
+#     the fetch would run is skipped: no fetch, no command, no warning
+#   - a URL rewrite to ext:: runs nothing, even with protocol.allow=always
 #   - with no payload, the hook works from its own directory
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,6 +27,9 @@ fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; 
 
 T="$(mktemp -d)"
 trap 'rm -rf "${T}"' EXIT
+# Work from the temp dir, so a `git -C ""` from an empty variable acts on a
+# scratch directory rather than the repo the suite runs from.
+cd "${T}" || exit 1
 
 # Keep the user's git config out: a global core.hooksPath, sshCommand, or
 # alias would change what the hook sees.
@@ -187,6 +193,69 @@ else
 fi
 
 echo ""
+echo "==> Repo config that would run a command"
+
+# expect_skipped <clone> <marker> <label>: silent, the command in the repo's
+# config did not run, and origin/main did not move (no fetch).
+expect_skipped() {
+  local before
+  before=$(git -C "$1" rev-parse origin/main)
+  run_hook "$1"
+  if [[ ${RC} -eq 0 && -z "${OUT}" && ! -e "$2" && "$(git -C "$1" rev-parse origin/main)" == "${before}" ]]; then
+    pass "$3"
+  else
+    fail "$3 (exit ${RC}, output: ${OUT:-<none>}, ran: $([[ -e "$2" ]] && echo yes || echo no))"
+  fi
+}
+
+c=$(new_pair localssh)
+upstream_commits localssh 1
+git -C "${c}" remote set-url origin "ssh://example.invalid/x.git"
+git -C "${c}" config core.sshCommand "touch ${T}/localssh.ran; false"
+expect_skipped "${c}" "${T}/localssh.ran" "repo's own core.sshCommand: skipped"
+
+c=$(new_pair uploadpack)
+upstream_commits uploadpack 1
+git -C "${c}" config remote.origin.uploadpack "touch ${T}/uploadpack.ran; git-upload-pack"
+expect_skipped "${c}" "${T}/uploadpack.ran" "repo's own remote.origin.uploadpack: skipped"
+
+c=$(new_pair credhelper)
+upstream_commits credhelper 1
+git -C "${c}" config credential.helper "!touch ${T}/credhelper.ran"
+expect_skipped "${c}" "${T}/credhelper.ran" "repo's own credential.helper: skipped"
+
+c=$(new_pair included)
+upstream_commits included 1
+printf '[remote "origin"]\n\tuploadpack = touch %s/included.ran; git-upload-pack\n' "${T}" > "${T}/included.cfg"
+git -C "${c}" config include.path "${T}/included.cfg"
+expect_skipped "${c}" "${T}/included.ran" "key from a file the repo's config includes: skipped"
+
+c=$(new_pair wtconfig)
+upstream_commits wtconfig 1
+git -C "${c}" config extensions.worktreeConfig true
+git -C "${c}" config --worktree remote.origin.uploadpack "touch ${T}/wtconfig.ran; git-upload-pack"
+expect_skipped "${c}" "${T}/wtconfig.ran" "key from the repo's worktree config: skipped"
+
+c=$(new_pair globalcred)
+upstream_commits globalcred 1
+git config --global credential.helper "!true"
+run_hook "${c}"
+git config --global --unset credential.helper
+expect_warning "1 commit behind origin/main" "a global credential helper is the user's own: still checks"
+
+c=$(new_pair extrewrite)
+upstream_commits extrewrite 1
+git -C "${c}" config protocol.allow always
+git -C "${c}" config "url.ext::sh -c touch% ${T}/extrewrite.ran% #.insteadOf" "${T}/extrewrite-up"
+run_hook "${c}"
+expect_silent "URL rewrite to ext::: silent"
+if [[ ! -e "${T}/extrewrite.ran" ]]; then
+  pass "URL rewrite to ext:: runs nothing, even with protocol.allow=always"
+else
+  fail "URL rewrite to ext:: runs nothing, even with protocol.allow=always"
+fi
+
+echo ""
 echo "==> SSH and the time bound"
 
 # A fake ssh that records its arguments and never answers.
@@ -197,12 +266,14 @@ sleep 8
 EOF
 chmod +x "${T}/slow-ssh"
 
+# Global scope: a repo that sets its own core.sshCommand is skipped (above).
 c=$(new_pair slow)
 git -C "${c}" remote set-url origin "ssh://example.invalid/slow.git"
-git -C "${c}" config core.sshCommand "${T}/slow-ssh"
+git config --global core.sshCommand "${T}/slow-ssh"
 start=$(date +%s)
 run_hook "${c}"
 elapsed=$(( $(date +%s) - start ))
+git config --global --unset core.sshCommand
 expect_silent "remote that never answers: silent"
 if (( elapsed <= 7 )); then
   pass "remote that never answers: cut off at the bound (${elapsed}s)"
@@ -210,9 +281,9 @@ else
   fail "remote that never answers: cut off at the bound (${elapsed}s)"
 fi
 if grep -q -- '-o BatchMode=yes' "${T}/slow-ssh.log" 2>/dev/null; then
-  pass "core.sshCommand is kept, with BatchMode added"
+  pass "global core.sshCommand is kept, with BatchMode added"
 else
-  fail "core.sshCommand is kept, with BatchMode added"
+  fail "global core.sshCommand is kept, with BatchMode added"
 fi
 
 # GIT_SSH_COMMAND outranks core.sshCommand, so the hook must extend it.
@@ -230,6 +301,18 @@ if grep -q -- '-o BatchMode=yes' "${T}/env-ssh.log" 2>/dev/null; then
   pass "GIT_SSH_COMMAND is kept, with BatchMode added"
 else
   fail "GIT_SSH_COMMAND is kept, with BatchMode added"
+fi
+
+# plink rejects ssh's -o options; its batch flag is -batch.
+printf '#!/bin/sh\necho "$@" >> "%s/plink.log"\nexit 1\n' "${T}" > "${T}/plink"
+chmod +x "${T}/plink"
+c=$(new_pair plinkrepo)
+git -C "${c}" remote set-url origin "ssh://example.invalid/plink.git"
+GIT_SSH_COMMAND="${T}/plink" run_hook "${c}"
+if grep -q -- '-batch' "${T}/plink.log" 2>/dev/null && ! grep -q -- 'BatchMode' "${T}/plink.log" 2>/dev/null; then
+  pass "plink gets -batch, not ssh's -o options"
+else
+  fail "plink gets -batch, not ssh's -o options (args: $(cat "${T}/plink.log" 2>/dev/null))"
 fi
 
 echo ""
