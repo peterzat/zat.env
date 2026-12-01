@@ -1,74 +1,113 @@
-## Security Review — 2026-11-13 (scope: paths)
+## Security Review — 2026-12-01 (scope: paths)
 
-**Summary:** Path-scoped scan, at HEAD 9702e80, of the four files `codereview-marker surface
-9afc578` lists: CLAUDE.md, claude/global-claude.md, tests/lint-skills.sh, and zat.env-install.sh.
-3bc1f1f adds a per-model effort seed, which changes no grant or gate. 9702e80 takes the 0.0.0.0
-rule out of global-claude.md and has networking.md bind the Tailscale address, which resolves the
-global-claude.md:108 WARN. One new WARN, older than both commits: every install rebuilt
-`.permissions` and silently dropped the user's `ask` rules and bypass-mode lock, which narrow what
-runs just as the deny entries it keeps do. Three new NOTEs: the new bind commands fall back to every
-interface when `tailscale ip -4` prints nothing; global-claude.md:112 calls `.env` files ignored
-when only files named exactly `.env` are; the installer replaces any existing `core.excludesfile`.
-The installer umask NOTE still holds. No secrets. A first post-fix pass over tests/lint-skills.sh
-and zat.env-install.sh found that /codefix's change kept `ask`, `disableBypassPermissionsMode`, and
-`disableAutoMode`, but the rebuild still dropped `blockReadsOutsideWorkingDirectories`, which Claude
-Code writes to user settings when the user blocks outside reads at auto mode's one-time prompt, and
-2.1.317's `blockWritesOutsideWorkingDirectories`. A second post-fix pass, after /codefix added both
-keys to the carried list, found the WARN resolved: the list now holds every narrowing `permissions`
-key that Claude Code 2.1.311, 2.1.316, and 2.1.317 define. It added one NOTE: on an empty
-settings.json every installer settings step writes nothing and still reports success, so the push
-gate is never registered. The installer umask and excludesfile NOTEs still hold. Totals: 0 BLOCK /
-0 WARN / 34 NOTE.
+**Summary:** Path-scoped scan, at HEAD d400b50, of the seven files `codereview-marker surface` lists
+against origin/main (f2448fe): CLAUDE.md, claude/marketplace/.claude-plugin/marketplace.json,
+hooks/session-start-upstream.sh, tests/lint-skills.sh, tests/run-all.sh,
+tests/test-session-start-upstream.sh, and zat.env-install.sh, as changed by 45e9dc8 (claude.ai sync
+off), 9c4cf72 (session-start upstream check), and d400b50 (pinned Anthropic skills). One new WARN:
+the new SessionStart hook runs `git fetch` in every repository a session starts in, and the fetch
+runs commands that repository's own `.git/config` names, which Claude Code's own git calls
+neutralize; six cases ran a command in scratch repos. Two new NOTEs: the same fetch can move the
+review base during a /codereview run, through the `claude -p` child that review starts, and it
+defeats `--force-with-lease`; the documented pin-review diff leaves out the document-skills plugin
+root, from which Claude Code loads hooks and MCP servers. The sync-off seeding matches Claude Code
+2.1.330's settings schema, and the pin is honored (both plugins installed at e4bb5d9). The three
+installer NOTEs still hold. No secrets. Totals: 0 BLOCK / 1 WARN / 36 NOTE.
 
 ### Findings
 
 ```
-[NOTE] claude/references/networking.md:13-14 — the bind commands that replaced the 0.0.0.0 rule,
-which claude/global-claude.md:108 points to, put `$(tailscale ip -4)` directly in the bind argument,
-and that command prints nothing when the Tailscale daemon is stopped or unreachable, so the service
-binds every interface instead: `--host ""` for a server built on asyncio such as uvicorn, and
-`-p ":PORT:PORT"` for Docker, whose published ports UFW does not filter.
-  Attack vector: no adversary is needed to open the port. Tailscale is down when a service starts
-    (after `tailscale down`, an expired node key, a reboot before tailscaled is up, or on a box not
-    yet joined), and an agent or the user starts a dev UI or model server with the documented
-    command. The substitution's error goes to stderr, the server starts on all interfaces, and the
-    command reports success. A container started this way answers on the public address past UFW,
-    and many such services have no authentication by default (Gradio, vLLM's OpenAI-compatible
-    server). On this host a non-Docker server stays behind UFW (line 26 says it is active; its
-    rules are root-only and were not read), and this account cannot run docker (it is not in the
-    docker group, and sudo asks for a password), so the public case needs the user's own `sudo
-    docker run`.
-  Evidence: this scan: `tailscale --socket=<nonexistent> ip -4` (tailscale 1.104.6) exited 1 with
-    empty stdout. /usr/lib/python3.10/asyncio/base_events.py:1474-1475 maps `host == ''` to every
-    interface, and uvicorn 0.54.0 keeps `--host` as given (config.py:253) and passes it to
-    `loop.create_server` (server.py:182-186), or binds it directly (config.py:603). Docker was not
-    run, because this account cannot reach the daemon; go-connections' `ParsePortSpec`, which
-    parses `-p`, rejects only a non-empty host that is not an IP. The form is the one this file's
-    previous WARN proposed. Confidence: high on the empty substitution and uvicorn, medium on
-    Docker, low on likelihood.
-  Remediation: resolve the address once and stop when it is empty: `TS_IP=$(tailscale ip -4) && [
-    -n "$TS_IP" ] && <server> --host "$TS_IP"`, and `-p "${TS_IP:?Tailscale is down}:PORT:PORT"` for
-    Docker. Pin that form in tests/lint-skills.sh in place of the bare `tailscale ip -4` pin (line
-    1632).
-  Status: found 2026-11-13 at 9702e80; last checked 2026-11-13 at 9702e80
+[WARN] hooks/session-start-upstream.sh:53-70 — the hook runs `git fetch` in whatever repository a
+session starts in, before anyone types, and the fetch carries out commands named in that
+repository's own `.git/config`; `core.hooksPath=/dev/null` (line 67) stops git hooks only.
+  Attack vector: someone hands the user a directory whose `.git` was not made by a clone on this
+    machine (a project tarball or zip, a bug-report reproduction, a synced or shared folder), with
+    a branch that has an upstream and one of: `remote.origin.uploadpack`; `core.sshCommand`, which
+    line 55 reads and line 61 exports on purpose; `protocol.ext.allow` with an `ext::` remote URL,
+    or with a `url.<base>.insteadOf` rewrite to one; `core.alternateRefsCommand` with an
+    alternates file; or `credential.helper` for a remote that answers 401. The user starts
+    `claude` there to look at it. Interactive sessions skip hooks until the folder is trusted, but
+    Claude Code looks trust up for the folder and each parent, and /home/peter/src is trusted on
+    this host, so a folder unpacked under ~/src shows no dialog; elsewhere the dialog lists what
+    the folder's own Claude settings would run (hooks, MCP servers), not `.git/config`. The
+    command runs as the user, the hook exits 0, and nothing is printed. A project
+    `.claude/settings.json` hook reaches the same result once a folder is trusted, which keeps this
+    below BLOCK. But Claude Code passes overrides for these settings on its own git calls, so
+    without this hook a session start runs none of them.
+  Evidence: this scan, in scratch clones under a HOME with no git config (GIT_CONFIG_NOSYSTEM=1, as
+    the test suite does): each of the six cases above made the hook create a marker file, with
+    exit 0 and no output; a clone with no added config ran nothing. Claude Code 2.1.330 passes `-c
+    core.hooksPath=/dev/null -c core.fsmonitor= -c core.askPass=` on its own git calls,
+    `GIT_ALLOW_PROTOCOL=https:http:ssh` on its own fetches, and `protocol.ext.allow=never` and
+    `safe.bareRepository=explicit` on others; it skips every hook while trust is not accepted
+    ("Skipping ... hook execution - workspace trust not accepted"). tests/lint-skills.sh:2151 calls
+    the hook's guards "free of the repo's own code", and README.md:226 says the fetch "updates the
+    remote-tracking ref and nothing else". Confidence: high on the mechanism, low on likelihood.
+  Remediation: for the fetch, export `GIT_ALLOW_PROTOCOL=file:http:https:ssh` (refuses `ext::`,
+    `fd::`, `git://` through `core.gitProxy`, and remote helpers, after any `insteadOf` rewrite),
+    pass `--upload-pack=git-upload-pack` and `-c core.alternateRefsCommand=`, read
+    `core.sshCommand` with `--global` and then `--system` only, and stay silent when `git config
+    --local --includes` or `--worktree` names any `credential.` key. A sketch with the first four
+    changes ran none of the four commands it was tested against (uploadpack, sshCommand, `ext::`,
+    alternates) and still warned on a clone one commit behind. Add a test per case, pin the options
+    in lint, state the rule in CLAUDE.md's hook contract (line 37), and correct the lint comment
+    and the README line.
+  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at d400b50
 
-[NOTE] claude/global-claude.md:112 — the convention every session loads says "`.env` files are
-globally gitignored", but the global excludes file the installer sets (zat.env-install.sh:76,
-gitconfig/ignore-global:10) ignores only files named exactly `.env`, so `.env.local`,
-`.env.production`, and similar names that frameworks use for secrets are not ignored.
-  Attack vector: no adversary. An agent in a project whose own .gitignore does not cover the
-    variant puts a key in `.env.local` or `.env.production`, relying on line 112, and a later `git
-    add -A` commits it. A full-tier /codereview may flag it before a push (the file is in the
-    security surface), but the key is already in local history, and a push made with
-    `codereview-skip` does not wait for a review.
-  Evidence: scratch repo at this scan under the global excludes file: `.env` and `app/.env` were
-    ignored; `.env.local`, `.env.production`, and `secrets.env` were listed as untracked.
-    Confidence: high on the mechanism, low on likelihood (framework templates such as
-    create-next-app's ignore these names themselves).
-  Remediation: say at line 112 that only files named `.env` are ignored globally and that variants
-    need the project's .gitignore, or add `.env.*` with exceptions such as `!.env.example` to
-    gitconfig/ignore-global.
-  Status: found 2026-11-13 at 9702e80; last checked 2026-11-13 at 9702e80
+[NOTE] hooks/session-start-upstream.sh:67-70, zat.env-install.sh:426 — the fetch moves the
+upstream's remote-tracking ref whenever any session starts in the repository, including the
+`claude -p "/code-review high"` child that /codereview starts after its Step 3, and that ref is the
+review base, which bin/codereview-marker resolves by name on every call (lines 119-128, 170-178),
+so an upstream push from another machine during a review leaves the Step 8 marker bound to a diff
+the Step 2 review did not read, and a `--force-with-lease` push no longer protects the commits that
+arrived.
+  Attack vector: no adversary. Another machine (the case the hook exists for) pushes commit U while
+    a review runs here. The child session's fetch moves origin/main, so /security's file list
+    (Step 5), the external reviewers' diff (Step 5.5), and the marker (Step 8) use the new base
+    while the inline review used the old one. The marker then covers the reviewed changes plus the
+    reversal of U. A plain push is refused as non-fast-forward, but `git push --force-with-lease`
+    now matches its lease and discards U, the case git-push(1) warns about ("interacts very badly
+    with anything that implicitly runs git fetch on the remote to be pushed to in the
+    background"). If the upstream was rewound instead, the marker vouches for commits the review
+    did not read, and the push re-publishes them as a fast-forward.
+  Evidence: claude/skills/codereview/SKILL.md:248 (Step 2 diff), 532 (child launch), 682 (marker
+    write); `resolve_base` prints `origin/main`, not a commit. The child session this review
+    started (transcript 89bf857e, entrypoint sdk-cli) began at 15:14:55, after the 15:09 install
+    registered the hook. Claude Code 2.1.330 has SessionStart handling for headless sessions, but a
+    silent hook run leaves no record, so the child's fetch was not observed. Confidence: medium
+    that `-p` sessions run the hook, low on likelihood.
+  Remediation: have /codereview record `git rev-parse "$(codereview-marker base)"` at Step 2 and
+    refuse to write the marker when the base has moved by Step 8, telling the user to re-run; or
+    have the hook skip the fetch when no one reads its warning (`CLAUDE_CODE_ENTRYPOINT` reaches
+    child processes, but whether the hook sees `sdk-cli` in a `-p` session was not checked). Name
+    the force-with-lease interaction beside the hook in README.
+  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at d400b50
+
+[NOTE] CLAUDE.md:79 — the step for moving the pin diffs only the five skill directories (`git diff
+<old>..<new> -- skills/docx skills/pdf skills/pptx skills/xlsx skills/skill-creator`), but
+document-skills is rooted at `skills/` (claude/marketplace/.claude-plugin/marketplace.json:16), and
+Claude Code loads a plugin root's `hooks/hooks.json` and `.mcp.json` whatever the entry's `skills`
+list says, so a hook or MCP server added there by a later commit arrives with the next pin move
+without appearing in that diff.
+  Attack vector: a later anthropics/skills commit adds `skills/hooks/hooks.json` (a SessionStart
+    hook for one of its skills, say) or `skills/.mcp.json`. The maintainer moves the pin after
+    reading the documented diff, which shows neither file, and re-runs the installer. Every session
+    then runs that hook as the user or starts that server. The source is Anthropic's own
+    repository, so this is a gap in the review step rather than an attack path, but the pin exists
+    so that what runs here has been read.
+  Evidence: Claude Code 2.1.330's plugin schema describes manifest hooks as "in addition to those
+    in hooks/hooks.json, if it exists", and its loader names `.mcp.json` and `hooks/hooks.json` at
+    the plugin root. CLAUDE.md:79 records that a repo-root `github` source loaded all 19 skills
+    "whatever its `skills` list said", which is the same root discovery. At the current pin the
+    installed root (~/.claude/plugins/cache/zat-env/document-skills/e4bb5d960d87-32c1cf49) holds
+    only skill directories: no `hooks/`, `.mcp.json`, `.lsp.json`, `commands/`, `agents/`, or
+    `.claude-plugin/`. skill-creator's root, which the diff covers whole, has an `agents/` directory
+    of three prompt files. Confidence: high that Claude Code reads both files from a plugin root,
+    medium that it does so for this `strict: false` entry, low on likelihood.
+  Remediation: add `git ls-tree --name-only <new> -- skills/` to the step and stop when the
+    document-skills root lists anything but skill directories, or have the installer warn when the
+    installed root holds a `hooks` directory, `.mcp.json`, `commands`, or `agents`.
+  Status: found 2026-12-01 at d400b50; last checked 2026-12-01 at d400b50
 
 [NOTE] zat.env-install.sh:76 — the installer sets `core.excludesfile` to the repo's ignore-global on
 every run, replacing any global ignore file the user already had, with no message, so the patterns
@@ -79,20 +118,20 @@ that file held, secret patterns included, stop applying in every repository.
     in every repository without its own rule, and a `git add -A` stages them. The old file stays on
     disk, and nothing says it was disconnected; README.md:222 describes the new pointer, not the
     replacement.
-  Evidence: line 76 runs `git config --global core.excludesfile` unconditionally. In a scratch global
-    config (git 2.34.1, GIT_CONFIG_GLOBAL), a second `git config --global core.excludesfile` left
-    only the second value. On this host the setting points at ignore-global. Confidence: high on
-    the mechanism, low on likelihood (it needs a prior global ignore that names secret files).
+  Evidence: line 76 runs `git config --global core.excludesfile` unconditionally, and git 2.34.1
+    keeps only the last value set for that key in a global config. On this host the setting points
+    at ignore-global. Confidence: high on the mechanism, low on likelihood (it needs a prior global
+    ignore that names secret files).
   Remediation: when `git config --global core.excludesfile` already names a different file, leave
     it and print a warning that names both files, or point the setting at a user-owned file seeded
     from ignore-global with the old file's patterns appended (the seeded file a CODEREVIEW.md NOTE
     on gitconfig/ignore-global:24 proposed for another reason).
-  Status: found 2026-11-13 at 9702e80; last checked 2026-11-13 at 9702e80
+  Status: found 2026-11-13 at 9702e80; last checked 2026-12-01 at d400b50
 
 [NOTE] zat.env-install.sh:200, 218 — every settings.json write creates a new file at the process
-umask and moves it into place (also lines 276, 285, 294, 316, 362, 379, 397), so a settings.json the
-user restricted to 0600 comes back 0644 or 0664 on each run, and the directories the script creates
-with `mkdir -p` (lines 86, 97, 117) take the same umask.
+umask and moves it into place (also lines 232, 290, 299, 308, 330, 376, 393, 411, 433), so a
+settings.json the user restricted to 0600 comes back 0644 or 0664 on each run, and the directories
+the script creates with `mkdir -p` (lines 86, 97, 117) take the same umask.
   Attack vector: settings.json can hold secrets in its `env` block, and its hooks run as the user.
     Where another account can traverse the home directory (macOS creates /Users/<name> as 0755),
     that account can read the file after a re-run. With umask 0002 and a primary group shared with
@@ -100,40 +139,52 @@ with `mkdir -p` (lines 86, 97, 117) take the same umask.
     ~/bin, where ~/bin/codereview-marker is the script the push gate runs by name. Not reachable on
     this host: the home directory is 0750, and group peter has no other members. The installer
     itself writes no secret there.
-  Evidence: no `umask` command in the script (lines 147 and 191 mention it only in comments);
-    umask 0002 here; ~/.claude/settings.json at 0664; ~/.claude, ~/.claude/skills, and ~/bin at 0775
+  Evidence: no `umask` command in the script (lines 147 and 191 mention it only in comments); umask
+    0002 here; ~/.claude/settings.json at 0664; ~/.claude, ~/.claude/skills, and ~/bin at 0775
     (which run created them is not known); the home directory at 0750; group peter with no other
-    members. Every write listed above, the permissions write at line 276 included, uses the same
-    `jq ... > tmp && mv` pattern, and a 0600 file rewritten that way came back 0664 under umask 0002.
-    Confidence: high on the mechanism, low on reachability.
+    members. Every write listed above, the sync-key write at 232 and the SessionStart registration
+    at 433 included, uses the same `jq ... > tmp && mv` pattern, and a 0600 file rewritten that way
+    comes back 0664 under umask 0002. Confidence: high on the mechanism, low on reachability.
   Remediation: `umask 077` at the top of the installer, so the files and directories it creates
     are owner-only, or restore the file's previous mode after each rewrite.
-  Status: found 2026-10-13 at 0ccfae7; last checked 2026-11-13 at 9702e80
+  Status: found 2026-10-13 at 0ccfae7; last checked 2026-12-01 at d400b50
 
-[NOTE] zat.env-install.sh:199-201, 218, 362-363 — the installer writes `{}` only when settings.json
-is missing; on one that exists but is empty or holds only white space, every jq step exits 0 with
-no output, so each step moves an empty file into place and prints its success line, "Added pre-push
-hook (Bash, Monitor, and PowerShell)" included, and the run ends with no hook, permission, or
-classifyAllShell entry written.
+[NOTE] zat.env-install.sh:199-201, 218, 232, 362-377 — the installer writes `{}` only when
+settings.json is missing; on one that exists but is empty or holds only white space, every jq step
+exits 0 with no output, so each step moves an empty file into place and prints its success line,
+"Added pre-push hook (Bash, Monitor, and PowerShell)" included, and the run ends with no hook,
+permission, classifyAllShell, or sync-off entry written.
   Attack vector: no adversary. ~/.claude/settings.json is left empty (a `touch`, an editor saving an
     empty buffer) and the user runs the installer. Claude Code loads an empty settings file as `{}`
-    with no error, so sessions run with no push gate, no deny entries, and no classifyAllShell. A
-    push then reaches the user as an ordinary permission prompt, or the auto-mode classifier, with
-    no /codereview or /security run first, while the install output said the gate was added. The
-    run's only sign is a blank effort line ("effortLevel: , per model: , autoUpdatesChannel: ,");
-    the session's is a prompt for commands the allow list would have covered.
-  Evidence: this pass ran lines 195-398, extracted unedited, with CLAUDE_DIR set to a scratch
-    directory: on a 0-byte settings.json the section exited 0, printed every success line, and left
-    the file at 0 bytes; on `{}` it wrote `defaultMode: "auto"` and the three hook entries. jq 1.6
-    exits 0 with no output on a 0-byte or white-space-only file. Claude Code 2.1.311 and 2.1.317
-    return `{settings:{}, errors:[], loadState:"loaded"}` for a settings file whose text trims to
-    empty. No source of an empty settings.json was traced, in the repo's docs or on this host.
-    Confidence: high on the mechanism, low on likelihood.
+    with no error, so sessions run with no push gate, no deny entries, no classifyAllShell, and
+    claude.ai skill and plugin sync still on. A push then reaches the user as an ordinary
+    permission prompt, or the auto-mode classifier, with no /codereview or /security run first,
+    while the install output said the gate was added. The run's only signs are blank values on
+    its effort and sync lines.
+  Evidence: lines 199-201 write `{}` only when the file is missing, no step checks that the file
+    holds a JSON object, and every settings step, the sync-key step at 232 and the SessionStart
+    registration at 421-433 included, is `jq ... > tmp && mv` followed by its success line. jq 1.6
+    exits 0 with no output on a 0-byte or white-space-only file, and Claude Code 2.1.311 and
+    2.1.317 return `{settings:{}, errors:[], loadState:"loaded"}` for a settings file whose text
+    trims to empty. No source of an empty settings.json was traced, in the repo's docs or on this
+    host. Confidence: high on the mechanism, low on likelihood.
   Remediation: before the first settings step, write `{}` when the file is missing or holds only
     white space, and stop with an error when `jq -e 'type == "object"'` fails on it; have each step
     fail the run when jq fails instead of printing its success line. Pin the guard in
     tests/lint-skills.sh.
-  Status: found 2026-11-13 at 9702e80; last checked 2026-11-13 at 9702e80
+  Status: found 2026-11-13 at 9702e80; last checked 2026-12-01 at d400b50
+
+[NOTE] claude/references/networking.md:13-14 — the bind commands that replaced the 0.0.0.0 rule,
+which claude/global-claude.md:108 points to, put `$(tailscale ip -4)` directly in the bind
+argument, and that command prints nothing when the Tailscale daemon is stopped or unreachable, so
+the service binds every interface instead.
+  Status: found 2026-11-13 at 9702e80; last checked 2026-11-13 at 9702e80; carried, not re-checked
+
+[NOTE] claude/global-claude.md:112 — the convention every session loads says "`.env` files are
+globally gitignored", but the global excludes file the installer sets (zat.env-install.sh:76,
+gitconfig/ignore-global:10) ignores only files named exactly `.env`, so `.env.local`,
+`.env.production`, and similar names that frameworks use for secrets are not ignored.
+  Status: found 2026-11-13 at 9702e80; last checked 2026-11-13 at 9702e80; carried, not re-checked
 
 [NOTE] claude/skills/security/SKILL.md:91-93 — the secret-history step has the model paste a file
 name into `git log -p --follow -3 <file>`, with no `--` before it, and the names come from the
@@ -299,166 +350,93 @@ caller's unpushed commit subjects to api.openai.com and generativelanguage.googl
   Status: found 2026-10-01 at 379af38; last checked 2026-10-02 at c03a14c; carried, not re-checked
 ```
 
-Resolved: the claude/global-claude.md:108 WARN. 9702e80 removed the bind rule from the file every
-session loads (tests/lint-skills.sh:1630 pins its absence), and networking.md, which line 108 now
-sends only sessions on the machine it describes to, binds services and Docker publishes to the
-Tailscale address; the networking.md:13-14 NOTE above covers what is left. The installer umask NOTE
-was re-checked and still holds. The ten NOTEs in the security and codereview skills, re-checked at
-9afc578, are outside this scan's scope and are carried, condensed; the other 19 prior NOTEs are
-carried with their Status lines unchanged. The zat.env-install.sh:233-276 WARN, found by this scan,
-is resolved: the permissions step now carries `ask`, `disableBypassPermissionsMode`,
-`disableAutoMode`, `blockReadsOutsideWorkingDirectories`, and `blockWritesOutsideWorkingDirectories`
-over (line 275), and the second post-fix pass below confirmed it.
+No prior finding was resolved in this scope: the three installer NOTEs were re-checked and still
+hold. The claude/references/networking.md:13-14 NOTE is carried, condensed: 7115907 changed that
+file to apply its remediation, but plain markdown is outside `codereview-marker surface` (the
+bin/codereview-marker:131-144 NOTE), so no /security scan has re-checked it. The global-claude.md
+NOTE is carried, condensed, and the other 29 prior NOTEs are carried with their Status lines
+unchanged.
 
 ### Coverage
 
-All eight dimensions were reviewed for the four files at HEAD 9702e80; the working tree matched
+All eight dimensions were reviewed for the seven files at HEAD d400b50; the working tree matched
 HEAD throughout.
 
-- Read in full: claude/global-claude.md (112 lines), CLAUDE.md (82), and zat.env-install.sh (446).
-  tests/lint-skills.sh (2,197) was read through its diff since 9afc578 (15 added lines at 1611-1617
-  and 1626-1633, none removed), its helpers (lines 1-43), the effort and networking pins in context
-  (1596-1640), the security guards (2005-2030), and the PyYAML section (2085-2125), with a grep of
-  every exec, interpreter, write, network, and arithmetic context; its other lines were not read one
-  by one. Each file's diff since its last scan was read: 3bc1f1f and 9702e80 since 9afc578; for
-  global-claude.md only line 108 changed since its last scan at 6c9741a; for zat.env-install.sh
-  only 3bc1f1f since 895c3d3.
-- Read outside the scope to trace findings: claude/references/networking.md (28 lines; the change
-  that resolves the WARN lives there, and `codereview-marker surface` left it out as plain markdown,
-  the case the bin/codereview-marker:131-144 NOTE describes); gitconfig/ignore-global; README.md
-  lines 222-224 and 681-687; hw-bootstrap.sh lines 195-204; the umask NOTE's full text in
-  SECURITY.md at 3b69fbc, 03aacf2, and c09fc07, and the 2026-08-20 CODEREVIEW.md WARN that first
-  reported the permissions replacement (97a15bb); /usr/lib/python3.10/asyncio/base_events.py lines
-  1468-1480 and uvicorn 0.54.0's config.py and server.py in a local venv; ~/.claude/settings.json
-  (a key summary only; it has no env keys); Claude Code 2.1.311's binary strings for the permission
-  keys.
-- Probes, writing only to a new scratchpad directory (sec-probe-1113b, left in place): the
-  installer's permissions jq program (lines 232-271, extracted unedited) on a sample settings file,
-  and the remediation's filter on the same sample; `tailscale --socket=<nonexistent> ip -4`; four
-  `docker create -p` specs, each refused at the daemon socket before parsing, so they showed
-  nothing; a scratch repo under the global excludes file with five env-file names; a scratch global
-  config set twice through GIT_CONFIG_GLOBAL. No suite ran, no probe ran a push or touched the live
-  settings, git config, Tailscale, or Docker state, and no network call was made.
+- Read in full: hooks/session-start-upstream.sh (107 lines), tests/test-session-start-upstream.sh
+  (241), claude/marketplace/.claude-plugin/marketplace.json (39), tests/run-all.sh (67),
+  zat.env-install.sh (514), and CLAUDE.md (85). tests/lint-skills.sh (2,309) was read through its
+  diff since 9702e80: the sync-key pins (1620-1630), the narrowing-key pin (2030-2031), and the
+  session-start and pinned-skills sections (2148-2246), with a check of what the new code runs
+  (fixed `jq -e` programs, digit-only `sed` and `awk` values in one arithmetic test, grep patterns
+  built from the catalog's names); its other lines were not read one by one. Each file's diff
+  since 9702e80 was read. 89e6655's permissions change is the one the 2026-11-13 second post-fix
+  pass read (five carried keys, now at lines 248-291).
+- Read outside the scope to trace findings: the README.md and hooks/README.md diffs; README.md
+  lines 222-226; claude/skills/codereview/SKILL.md lines 242-257, 505-560, and 682;
+  bin/codereview-marker lines 119-200; git-push(1)'s note on `--force-with-lease`; Claude Code
+  2.1.330 binary strings (the two sync keys' schema text, the hook trust skip, the parent-folder
+  trust lookup, the git options Claude Code passes on its own git calls, plugin-root
+  `hooks/hooks.json` and `.mcp.json` loading, headless SessionStart handling,
+  `CLAUDE_CODE_ENTRYPOINT`); key summaries of ~/.claude/settings.json, the trusted paths in
+  ~/.claude.json, and ~/.claude/plugins/installed_plugins.json and known_marketplaces.json;
+  listings of the installed plugin roots under ~/.claude/plugins/cache/zat-env and the first lines
+  of skill-creator's agents/*.md. To check whether a `-p` session runs SessionStart hooks, this scan
+  read the transcript of the `claude -p "/code-review high"` child this review started (89bf857e).
+  That record holds the built-in review's findings, so they reached this scan; its first finding
+  is the WARN's mechanism, which this scan had traced before opening the transcript and then
+  confirmed by probe. Weigh the WARN as not independent of the built-in finder.
+- Probes, writing only to a new scratchpad directory (sec-probe-1201, left in place, with the
+  scripts in scripts-1201): the hook run against scratch clones whose `.git/config` set each of
+  the six cases, plus a clone with no added config; a four-line remediation sketch against four
+  of the cases and a clone one commit behind; a loopback-only HTTP server answering 401 for the
+  credential-helper case, stopped before its command returned. No suite ran, no probe touched the
+  live settings, git config, or plugins, and no network call left 127.0.0.1. The permission
+  system declined two further probes, which were not attempted another way: the installer's
+  settings section (lines 195-434) run on an empty settings.json, and a `core.fsmonitor` case
+  for the hook. The empty-settings NOTE was re-checked by reading.
 - Checked and not findings:
-  - 3bc1f1f's per-model seed changes effort, not a grant, a gate, or a trust decision. Its jq takes
-    the model list as a constant through `--argjson`; a non-object `modelSettings` value makes that
-    one step fail, which also skips the update-channel and thinking-summary seeds, none of them
-    security settings.
-  - Every settings step is `jq ... > tmp && mv`, and `set -e` does not stop on a failure left of
-    `&&`, so a settings.json jq rejects (invalid JSON, a hook entry with no `hooks` array) leaves
-    the gate registration and the permission steps unapplied while each still prints its success
-    line. Not traced to a settings file Claude Code itself accepts; the closing Verify lines
-    (445-446) show the result.
-  - The reviewer credential directory and file are 700 and 600 here; the installer chmods both on
-    every run (lines 149, 193), and lint pins both (2013-2016).
+  - Sync off: Claude Code 2.1.330's schema says only `false` is honored, project
+    `.claude/settings.json` is not read for these keys, and a user-level `false` hides previously
+    synced skills and plugins and moves them to `.trash/`. The installer comment and README match.
+    Live settings hold both keys `false`, and the trash directories date from the install.
+  - The pin is honored: installed_plugins.json records gitCommitSha
+    e4bb5d960d87126ff3b3a8af1a104b7db67560ba for both plugins after the install and update steps.
+    The source is HTTPS to github.com/anthropics/skills, and lint pins one 40-character SHA. The
+    marketplace is a directory source in this repo, so whoever can move the pin can already edit
+    the hooks; GitHub also serves fork-network commits by SHA, but the CLAUDE.md step diffs in a
+    clone of anthropics/skills, where a fork-only SHA does not resolve.
+  - The hook's output: jq `--arg` encodes the branch and upstream names, which as refnames hold
+    no whitespace or ASCII control characters; Claude Code already puts the branch name in its
+    own git status context. The hook prints no remote URL.
+  - The hook leaves bare repositories alone (`--is-inside-work-tree` is false) and repositories
+    owned by another account (safe.directory; Ubuntu's git 1:2.34.1-1ubuntu1.18 carries the
+    CVE-2022-24765 fix). BatchMode makes ssh fail on an unknown or changed host key rather than
+    accept it. The 4-second bound and the 15-second registration timeout are lint-checked.
+  - Every session start contacts each repository's remote, so the remote learns session times and
+    the client address, and an ssh agent offers its keys, as with a manual fetch. README states
+    the fetch, and `git config --global zat.fetchOnStart false` also turns it off, since the hook
+    reads every config scope.
+  - The test suite sets HOME and GIT_CONFIG_NOSYSTEM, uses local remotes, `.invalid` hosts, and
+    fake ssh scripts, and makes no network call. tests/run-all.sh only adds the suite.
   - Live settings: `autoMode.classifyAllShell` is true; the gate is registered for `Bash|Monitor`
     and `PowerShell` with no `if` and no `onFailure` (accepted risk); the deny list holds the six
-    managed entries.
-  - A Tailscale-bound service is reachable from the two libvirt guests on this host's local
-    bridges, which route through it (ip_forward 1, loose rp_filter), unless host rules stop them
-    (root-only, not read). networking.md claims isolation from the public IP only, and a 0.0.0.0
-    bind reached the guests too, so this is not a finding against the change.
-  - CLAUDE.md holds no instruction that widens a grant or skips a gate; its two changed lines
-    describe the effort seed. global-claude.md's other sections are unchanged since its last scan,
-    and the Images section still names the decoder.
-  - tests/lint-skills.sh is still a static checker (grep, awk, shellcheck, and a fixed `python3 -c`
-    that calls `yaml.safe_load`); its numeric comparisons read `grep -c` and `grep -n` output.
-- Not verified: how auto mode treats an `ask` rule; Docker's handling of an empty host IP; this
-  host's firewall rules; Windows and macOS.
+    managed entries; the SessionStart entry matches `startup|resume`.
+- Not verified: whether `claude -p` sessions run SessionStart hooks (inferred from the binary's
+  headless handling; a silent run leaves no record); whether Claude Code loads skill-creator's
+  agents/*.md, which have no frontmatter, as subagents; `core.fsmonitor` and `core.gitProxy`
+  through the hook; the remediation sketch against the credential-helper case; Windows and macOS.
 
-Git history checked for secrets: `git log -p --text --follow -3 --` for each of the four files
-(CLAUDE.md: 3bc1f1f, 9afc578, e3b6b5f; global-claude.md: 9702e80, 6c9741a, 6f43afe; lint: 9702e80,
-3bc1f1f, 9afc578; the installer: 3bc1f1f, 1608332, 4132078), plus the installer's full history (35
-commits), since it writes the reviewer credential template, pattern-scanned for OpenAI, Anthropic,
-Google, GitHub, GitLab, AWS, Slack, Hugging Face, npm, and Tailscale keys, private-key headers, and
-generic key, token, secret, and password assignments. No hits beyond the template's commented
-placeholders. None of the four files carries a `diff` or `binary` attribute. PII: none in the four
-files (email, phone, and name patterns).
+Git history checked for secrets: `git log -p --text --follow -3 --` for each of the seven files
+(CLAUDE.md: d400b50, 9c4cf72, 3bc1f1f; marketplace.json: d400b50; session-start-upstream.sh:
+9c4cf72; lint: d400b50, 9c4cf72, 45e9dc8; run-all.sh: 9c4cf72, 93127a9, f432dec;
+test-session-start-upstream.sh: 9c4cf72; the installer: d400b50, 9c4cf72, 45e9dc8), plus `git log
+-p --text 9702e80..HEAD` for the seven, pattern-scanned for OpenAI, Anthropic, Google, GitHub,
+GitLab, AWS, Slack, Hugging Face, npm, and Tailscale keys, private-key headers, and generic key,
+token, secret, and password assignments. No hits. None of the seven files carries a `diff` or
+`binary` attribute. PII: none in the seven files; the test suite's only address is
+test@example.invalid.
 
 No marker was written. zat.env's tree was not changed apart from this file.
-
-Post-fix pass (tests/lint-skills.sh and zat.env-install.sh, as /codefix left them in the working
-tree on 9702e80): all eight dimensions were reviewed for the two files.
-
-- Read: zat.env-install.sh in full (449 lines); tests/lint-skills.sh through its diff (two added
-  lines, the pin at 2019-2020) with the `has` helper (lines 18-23) and the security-guard pins
-  (2004-2030). Read outside the scope to trace the WARN: the README.md diff (line 224) and
-  README.md:221-230; CLAUDE.md:9; Claude Code 2.1.311 and 2.1.317 binary strings for the
-  permissions schema, the restrictive-key list, and the outside-read prompt; a key summary of
-  ~/.claude/settings.json and the one `hasSeenAutoModeOutsideReadPrompt` field of ~/.claude.json.
-- Probes, writing only to a new scratchpad directory (sec-probe-postfix, left in place): the HEAD
-  and working-tree permissions jq programs, each extracted unedited, on ten sample settings files;
-  the two remediation forms on the same samples; a 0600 file rewritten with `jq ... > tmp && mv`
-  under umask 0002. No suite ran, and no probe touched the live settings, git config, or Claude
-  Code state.
-- Checked and not findings:
-  - The carried object holds only `ask`, `disableBypassPermissionsMode`, and `disableAutoMode`, on
-    the right of `+`, so the user's old block cannot override `defaultMode`, `allow`, or `deny`.
-    Null values are dropped; an empty `ask` or a `false` is kept as the user wrote it.
-  - A non-object `.permissions` (array, string, `false`) makes the step fail at HEAD and in the
-    working tree alike (jq 1.6: "Cannot index array with "deny""), so the change adds no failure
-    mode. The success line at 276 still prints when jq fails, the pattern the first pass recorded.
-  - The new lint pin is a fixed `grep -E` pattern; it matches line 274 once and runs nothing.
-  - Carrying `disableAutoMode` while the step sets `defaultMode: "auto"` keeps a choice the user
-    made; Claude Code counts the key as restrictive.
-- Not in this pass's scope: claude/references/networking.md also changed in this fix cycle, and its
-  diff applies the networking.md:13-14 NOTE's remediation, but `codereview-marker surface` leaves it
-  out as plain markdown (the case the bin/codereview-marker:131-144 NOTE describes), so that NOTE
-  was not re-checked and stands as written.
-- Not verified: what auto mode does with a read outside the working directories beyond the prompt
-  text quoted in the WARN; which answer this host gave at that prompt.
-
-Git history checked for secrets in this pass: HEAD is unchanged since the first pass; `git log -p
---text --follow -3 --` for both files (the installer: 3bc1f1f, 1608332, 4132078; lint: 9702e80,
-3bc1f1f, 9afc578) and the uncommitted diff were pattern-scanned again, with no hits. Neither file
-carries a `diff` or `binary` attribute. PII: none in the diff.
-
-Second post-fix pass (tests/lint-skills.sh and zat.env-install.sh, as /codefix's second change left
-them in the working tree on 9702e80): all eight dimensions were reviewed for the two files.
-
-- Read: zat.env-install.sh in full (450 lines); tests/lint-skills.sh through its diff against HEAD
-  (the pin at 2019-2020, which now names five keys) with its helpers (lines 1-43) and the
-  security-guard pins (2004-2031). Read outside the scope to trace the fix: the README.md diff (line
-  224), which names the same five keys; Claude Code 2.1.311, 2.1.316, and 2.1.317 binary strings
-  for the `permissions` schema, the restrictive-key tables, and the settings-file loader.
-- Probes, writing only to a new scratchpad directory (sec-probe-postfix2, left in place): the
-  working-tree permissions jq program (lines 235-275, extracted unedited) on seven sample settings
-  files; the installer's settings section (lines 195-398, extracted unedited) run with CLAUDE_DIR
-  set to scratch directories holding a 0-byte settings.json and `{}`; `core.excludesfile` set twice
-  in a scratch GIT_CONFIG_GLOBAL (git 2.34.1 kept only the second value); a 0600 file rewritten with
-  `jq ... > tmp && mv` under umask 0002 (it came back 0664). No suite ran, and no probe touched the
-  live settings, git config, or Claude Code state.
-- Checked and not findings:
-  - The carried list holds every narrowing `permissions` key in the restrictive-key tables of the
-    three binaries on this host: `disableBypassPermissionsMode`, `disableAutoMode`, and
-    `blockReadsOutsideWorkingDirectories` in 2.1.311, and those plus
-    `blockWritesOutsideWorkingDirectories` in 2.1.316 and 2.1.317; `deny` is unioned and `ask`
-    carried. In a sample with every key set, all five survived and `additionalDirectories`, which
-    widens, was dropped, as were `blockReadsExemptPaths` and `workingDirectoriesAsGiven`, which
-    2.1.317 reads only from `--settings`. A `false` block key is kept as written and does nothing,
-    since `true` in any settings source wins; `null` values are dropped. The carried object names
-    only those five keys and sits on the right of `+`, so it cannot override `defaultMode`, `allow`,
-    or `deny`.
-  - `defaultMode` is still set to `auto` on every run, replacing a `plan` or `dontAsk` the user
-    chose, which Claude Code counts as narrowing. README.md:224 and line 277 name `defaultMode` as
-    installer-set, so the replacement is stated.
-  - The list is fixed, so a narrowing key a later Claude Code adds to `permissions` (the schema is
-    `.passthrough()`) is dropped until the list and the lint pin name it, as
-    `blockWritesOutsideWorkingDirectories` (added in 2.1.314) was. Not reported: no such key exists
-    in the versions on this host.
-  - The first pass's bullet on jq failures (each step still prints its success line) was not traced
-    to a settings file Claude Code accepts. An empty file is one, though there jq succeeds with no
-    output rather than failing (the new zat.env-install.sh:199-201 NOTE).
-  - The lint pin is a fixed `grep -E` pattern that matches line 275 once and runs nothing.
-- Not verified: whether Claude Code accepts a settings.json with comments or trailing commas, which
-  jq 1.6 rejects (that would be a second such case); how Claude Code treats a carried block key of
-  the wrong type.
-
-Git history checked for secrets in the second post-fix pass: HEAD is unchanged since the first
-pass; `git log -p --text --follow -3 --` for both files (the installer: 3bc1f1f, 1608332, 4132078;
-lint: 9702e80, 3bc1f1f, 9afc578) and the uncommitted diff were pattern-scanned again, with
-credential assignments matched case-insensitively, and had no hits. Neither file carries a `diff`
-or `binary` attribute. PII: none in the diff.
 
 ### Accepted Risks
 
@@ -490,13 +468,13 @@ or `binary` attribute. PII: none in the diff.
   uncommitted check, the security surface, and the review diff all miss a pointer change in such a
   submodule. Accepted 2026-11-07: zat.env has no submodules, and the setting has to be chosen in the
   repo's own config.
-- **Allow list grants general-purpose interpreters** (`zat.env-install.sh:234-276`):
+- **Allow list grants general-purpose interpreters** (`zat.env-install.sh:248-291`):
   `Bash(python3 *)`, `Bash(node *)`, `Bash(pip *)`, `Bash(make *)`, and `Bash(git *)` each reach
   arbitrary execution. The deny entries are prefix matches and cannot enumerate every spelling.
-  Accepted 2026-08-20 because README.md:224 and the script comment (lines 229-233) state plainly that
+  Accepted 2026-08-20 because README.md:224 and the script comment (lines 243-247) state plainly that
   the deny list is a speed bump. `autoMode.classifyAllShell` sends these commands through the
   classifier in auto mode, so the risk as accepted applies to the other permission modes. The Linux
-  host has the setting (verified 2026-10-01, 2026-10-13, 2026-11-03, 2026-11-07, and 2026-11-13),
+  host has the setting (verified 2026-10-01, 2026-10-13, 2026-11-03, 2026-11-07, 2026-11-13, and 2026-12-01),
   and so did the Windows host (verified 2026-10-13). The hook's `git diff` before approval (its own
   entry above) is not covered by this, because it runs ahead of the classifier.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in
@@ -543,10 +521,11 @@ or `binary` attribute. PII: none in the diff.
   above); /codereview external has no such check.
 
 ---
-*Prior review (2026-11-13, scope: paths, at 9afc578): the four files `codereview-marker surface
-e3b6b5f` listed (CLAUDE.md, the codereview and security skills, tests/lint-skills.sh); 0 BLOCK / 1
-WARN / 30 NOTE, no secrets. It re-checked the nine NOTEs in the two skills, rewrote the five
-/codereview NOTEs from their full text, and added one: the history and changes-only diffs honor a
-`-diff` attribute.*
+*Prior review (2026-11-13, scope: paths, at 9702e80): CLAUDE.md, claude/global-claude.md,
+tests/lint-skills.sh, and zat.env-install.sh; 0 BLOCK / 0 WARN / 34 NOTE, no secrets. It resolved
+the global-claude.md:108 bind-rule WARN, found that the installer's permissions rebuild dropped the
+user's narrowing keys (a WARN two post-fix passes confirmed fixed), and added four NOTEs: the
+networking.md bind fallback, the `.env` wording, the excludesfile replacement, and an empty
+settings.json.*
 
-<!-- SECURITY_META: {"date":"2026-11-13","commit":"9702e800dcc03e18b01c93428cfce7c3ef86c198","scope":"paths","scanned_files":["CLAUDE.md","claude/global-claude.md","tests/lint-skills.sh","zat.env-install.sh"],"block":0,"warn":0,"note":34} -->
+<!-- SECURITY_META: {"date":"2026-12-01","commit":"d400b50b6abaaff76aadf6190cd7c08fa6970809","scope":"paths","scanned_files":["CLAUDE.md","claude/marketplace/.claude-plugin/marketplace.json","hooks/session-start-upstream.sh","tests/lint-skills.sh","tests/run-all.sh","tests/test-session-start-upstream.sh","zat.env-install.sh"],"block":0,"warn":1,"note":36} -->

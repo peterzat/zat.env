@@ -1,24 +1,45 @@
-## Review — 2026-11-13 (commit: 9702e80)
+## Review — 2026-12-01 (commit: d400b50)
 
-**Summary:** Refresh review of 3bc1f1f (the installer seeds `modelSettings[<model>].effortLevel` for the models in `EFFORT_MODELS` as well as the top-level key; README, CLAUDE.md, and lint follow) and 9702e80 (the 0.0.0.0 bind rule leaves global-claude.md; networking.md binds the Tailscale address; README's machine summary and lint follow). All 6 changed files (CLAUDE.md, README.md, claude/global-claude.md, claude/references/networking.md, tests/lint-skills.sh, zat.env-install.sh) were in the focus set; there was no already-reviewed set.
-- **Findings.** No BLOCK. Two fix cycles fixed three WARNs: the new Tailscale bind guidance failed open to all interfaces when `tailscale ip -4` printed nothing (inline, also claude-code), and the installer's permissions rebuild dropped the user's narrowing keys (`ask`, `disableBypassPermissionsMode`, `disableAutoMode` in cycle 1; `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories`, found by the cycle 1 security re-check, in cycle 2). Both WARNs held by the prior review are resolved by this push. Thirteen new NOTEs.
-- **Mixed concerns.** 3bc1f1f and 9702e80 each change one thing with its docs and lint. The permissions fix is in a file this push touches but is a separate concern; commit it separately from the networking fix.
-- **Security.** /security scanned the 4 surface files changed since 9afc578 (0 BLOCK, 1 WARN, 33 NOTE), then re-checked each cycle's installer and lint changes in post-fix mode. Final: 0 BLOCK / 0 WARN / 34 NOTE. No secrets. networking.md is plain markdown, so the surface script left it out of the post-fix re-checks; this review read its fix. SECURITY.md is updated and uncommitted.
-- **Tests.** tests/run-all.sh: 1223/1223 across 6 suites at baseline, 1224/1224 after each cycle (one new lint pin).
-- **Commit before pushing.** The fixes to README.md, claude/references/networking.md, tests/lint-skills.sh, and zat.env-install.sh, plus SECURITY.md and CODEREVIEW.md, are uncommitted. The gate refuses a push while tracked files have uncommitted changes.
+**Summary:** Refresh review of 45e9dc8 (install turns off claude.ai skill and plugin sync when unset), 9c4cf72 (new SessionStart hook `hooks/session-start-upstream.sh` warns when the clone is behind its upstream, with installer registration, docs, lint, and a test suite), and d400b50 (`claude/marketplace/` installs Anthropic's docx, pdf, pptx, xlsx, and skill-creator skills from one pinned commit of anthropics/skills). The focus set (files changed since 9702e80, working tree included) covered every file in the push; there was no already-reviewed set.
+- **Findings.** No BLOCK. One WARN, held for a user decision: the session-start fetch runs commands that the session repo's own `.git/config` names (inline NOTE, also claude-code, confirmed by /security with six probes). Six new NOTEs.
+- **Mixed concerns.** None. Each commit changes one thing with its docs, lint, and tests; d400b50 builds on 45e9dc8 (sync off removes the synced copies the marketplace replaces).
+- **Verified.** A fresh `claude -p` session on this machine loads exactly `document-skills:{docx,pdf,pptx,xlsx}` and `skill-creator:skill-creator` from the zat-env plugins, so the git-subdir form and skill list keep the set to five as CLAUDE.md says. The same session ran the SessionStart hook (`hook_started SessionStart:startup`), so `-p` sessions run it.
+- **Security.** /security scanned the 7 surface files changed since 9702e80: 0 BLOCK, 1 WARN, 36 NOTE. No secrets. SECURITY.md is updated and uncommitted.
+- **Tests.** tests/run-all.sh: 1285/1285 across 7 suites. No fix cycle ran, so no re-run.
+- **Commit before pushing.** SECURITY.md and CODEREVIEW.md are uncommitted, and the gate refuses a push while tracked files have uncommitted changes.
 
 **External reviewers:**
 None configured.
 
 **Built-in review:**
-`/code-review high`: 8 findings, 7 kept after Step 6 (the fail-open bind merged with the inline WARN and fixed; six NOTEs; the redundant `tr -d '\r'` in the status echo dropped as style).
+`/code-review high`: 6 findings, 5 kept after Step 6 (the repo-config execution finding merged with the WARN; plink, GIT_ASKPASS, the tick-count bound, and the unverified plugin-step exit codes kept as NOTEs; the em-dash finding on CLAUDE.md dropped as a writing-convention finding).
 
 ### Findings
 
-No open BLOCK or WARN.
+[WARN] hooks/session-start-upstream.sh:53-70 — (also claude-code, also security) The hook fetches in whatever repo a session starts in, before anyone types, and the fetch obeys that repo's `.git/config`. `core.hooksPath=/dev/null` stops git hooks only. /security confirmed in scratch clones that `remote.origin.uploadpack`, `core.sshCommand` (lines 55 and 61 read and export it on purpose), an `ext::` URL with `protocol.ext.allow`, an `insteadOf` rewrite to `ext::`, `core.alternateRefsCommand`, and `credential.helper` each ran a command while the hook printed nothing and exited 0. The path in is a folder whose `.git` did not come from a clone (tarball, zip, synced folder) under an already trusted parent such as `~/src`, where Claude Code shows no trust dialog. A trusted folder's `.claude/settings.json` hooks can also run commands, but the trust dialog lists those and never mentions `.git/config`. `tests/lint-skills.sh:2151` ("free of the repo's own code") and `README.md:226` ("nothing else") overstate the guard.
+  Evidence: `git -c core.hooksPath=/dev/null fetch ... "${remote}" "${merge}"` with `GIT_SSH_COMMAND="${ssh_cmd} -o BatchMode=yes ..."`, where `ssh_cmd` may come from repo-local `core.sshCommand`.
+  Suggested fix: For the fetch, export `GIT_ALLOW_PROTOCOL=file:http:https:ssh` and pass `-c core.alternateRefsCommand=`. Then choose how to treat the keys with legitimate per-repo uses: either read `core.sshCommand` from global and system config only and pass `--upload-pack=git-upload-pack` (a per-repo deploy-key `core.sshCommand` or custom `uploadpack` then makes the fetch fail, and the hook goes silent in that repo), or skip the fetch when repo-local config sets `core.sshCommand`, `remote.*.uploadpack`, or any `credential.*` key, or accept the risk. Correct the lint comment and README sentence to match. Requires a user decision; not for /codefix. The choice is how much per-repo `core.sshCommand`, `uploadpack`, and credential-helper coverage to give up for the guard; the hook's use of `core.sshCommand` is deliberate, lint-pinned, and tested.
 
+[NOTE] hooks/session-start-upstream.sh:67-70, claude/skills/codereview/SKILL.md (Step 5.6) — (also security) `claude -p` sessions run SessionStart hooks (confirmed above), so the `claude -p "/code-review high"` child that /codereview launches after Step 3 fetches the upstream mid-review. If the upstream moved since session start, `origin/main` moves between Step 2 and Step 8, and the marker covers a different diff than the one reviewed. A plain push would then be refused as non-fast-forward; /security adds that a `--force-with-lease` push without an expected value would discard the commits that arrived. Confidence: high on the mechanism, low on frequency.
+  Suggested fix: Optional. Skip the fetch in non-interactive sessions, or give the hook an environment opt-out that /codereview sets when it launches the child.
 
-New this run:
+[NOTE] hooks/session-start-upstream.sh:53-62 — (claude-code) When `core.sshCommand` or `GIT_SSH_COMMAND` names plink or tortoiseplink, the hook still appends `-o BatchMode=yes -o ConnectTimeout=4`, which plink rejects, so every fetch fails and the check is silently off. The comment says plink is left alone, which holds only for `GIT_SSH`. Confidence: high on the mechanism; the effect is a silent no-op.
+  Suggested fix: Append the OpenSSH options only when the command's first word has basename `ssh` or `ssh.exe`.
+
+[NOTE] hooks/session-start-upstream.sh:63 — (claude-code) `GIT_ASKPASS=true` replaces any `GIT_ASKPASS` or `core.askPass` that supplies a token without prompting, so an HTTPS remote that relies on one fails and the hook stays silent. Deliberate per the comment (an editor's terminal sets `GIT_ASKPASS`), and credential helpers still work, but README's "stored credentials still work" does not mention it. Confidence: high on the mechanism, low on frequency.
+  Suggested fix: Optional. Document the limitation, or keep a non-editor askpass.
+
+[NOTE] hooks/session-start-upstream.sh:74-83 — (also claude-code) The bound counts 40 iterations of `sleep 0.1` plus `kill -0`, not elapsed time, so the wait runs past 4 s, slightly on Linux and more on Git Bash where each fork costs tens of milliseconds. README and lint state "at most 4 seconds". Confidence: high on the mechanism, low on impact (the registration timeout is 15 s).
+  Suggested fix: Optional. Compare against a start time taken before the fetch.
+
+[NOTE] zat.env-install.sh:449-462 — (claude-code) The chain assumes `claude plugin marketplace add` and `claude plugin install` exit 0 when the marketplace or plugin is already present. If either exits non-zero when current, every re-run warns "offline, or GitHub unreachable?" and skips the `plugin update` that moves installed plugins to a new pin. The commit message says each step is a no-op when current; this review could not confirm it (an isolated two-run probe was declined by the permission system), and the installed plugins show a single install time. Confidence: low.
+  Suggested fix: Run the installer twice and check that no WARNING appears; if one does, run `update` even when `install` fails.
+
+[NOTE] CLAUDE.md:79 — (security) The documented check before moving the pin diffs only the five skill folders, but document-skills is rooted at `skills/`, and Claude Code loads a plugin root's `hooks/hooks.json` and `.mcp.json` whatever the skill list says. At the current pin that root holds only skill folders. Confidence: medium.
+  Suggested fix: Add `skills/hooks skills/.mcp.json skills/.claude-plugin` (or the whole `skills/` top level) to the pre-bump diff.
+
+Carried forward from the 2026-11-13 review of 9702e80, still present, not re-checked this run:
+
 
 [NOTE] zat.env-install.sh:218 — (claude-code) The per-model seed writes `"xhigh"` rather than the user's top-level level. A user whose settings hold `effortLevel: "high"` and no `modelSettings` keeps `high` at top level, but Opus 5.5 (which reads only the per-model key) moves from its `medium` default to `xhigh`. The user never chose a level for Opus 5.5, so this matches README's stated intent; `//= .effortLevel` (evaluated against the root) would carry the top-level choice instead. Confidence: high on the mechanism; whether it is wrong is a design choice.
   Suggested fix: Optional. Seed per model from the top-level value if a hand-set top-level level should win.
@@ -404,16 +425,9 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 [NOTE] (carried forward) zat.env-install.sh:227 — Deny entries accumulate across installs; deliberate, since deny entries only narrow.
   Suggested fix: None needed.
 
-
-Resolved by this push:
-- [WARN] README.md:305, zat.env-install.sh:203-213, CLAUDE.md:54 (2026-11-13, held for a user decision) — 3bc1f1f took the first choice: the installer seeds `modelSettings[<model>].effortLevel //= "xhigh"` for `EFFORT_MODELS`, and its comment, README.md:305, and CLAUDE.md's Skill effort levels bullet now agree.
-- [WARN] claude/global-claude.md:108 (carried, security, held for a user decision) — 9702e80 removed the bind rule from global-claude.md (lint keeps 0.0.0.0 out) and networking.md binds the Tailscale address.
-
 ### Fixes Applied
 
-- [WARN] claude/references/networking.md:13-15 — (also claude-code) Cycle 1. The guidance takes the address once (`TS_IP="$(tailscale ip -4)"`), binds `--host "${TS_IP:?Tailscale is not up}"` and `-p "${TS_IP:?Tailscale is not up}:PORT:PORT"`, and a new bullet says an empty address must stop the command rather than fall back to all interfaces.
-- [WARN] zat.env-install.sh:224-277, README.md:224, tests/lint-skills.sh:2019 — (security) Cycle 1. The permissions rebuild binds `(.permissions // {}) as $old` and adds `($old | {ask, disableBypassPermissionsMode, disableAutoMode} | with_entries(select(.value != null)))`; the comment, the echo, and README say so; a lint pin sits beside the deny-union pin.
-- [WARN] zat.env-install.sh:224-277, README.md:224, tests/lint-skills.sh:2019 — (security post-fix re-check) Cycle 2. `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories` join the carried key list, with the comment, echo, README, and lint pin updated to match.
+None.
 
 ### Accepted Risks
 
@@ -430,6 +444,6 @@ Resolved by this push:
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-11-13, commit 9afc578): Refresh review of 38e6c73 (/security names the carried mark literally) and 9afc578 (/codereview effort xhigh to high); 0 BLOCK / 2 WARN (README.md:305 effort seed, and the carried global-claude.md:108 bind rule, both held for a user decision and both resolved by this push) / 102 NOTE; one README WARN fixed by /codefix.*
+*Prior review (2026-11-13, commit 9702e80): Refresh review of 3bc1f1f (per-model effort seed) and 9702e80 (Tailscale bind guidance moved to networking.md); 0 BLOCK / 0 WARN / 115 NOTE after two /codefix cycles fixed three WARNs (the fail-open Tailscale bind, and the installer dropping the user's narrowing permission keys), and resolved both WARNs held by the review before it.*
 
-<!-- REVIEW_META: {"date":"2026-11-13","commit":"9702e80","reviewed_up_to":"9702e800dcc03e18b01c93428cfce7c3ef86c198","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":115} -->
+<!-- REVIEW_META: {"date":"2026-12-01","commit":"d400b50","reviewed_up_to":"d400b50b6abaaff76aadf6190cd7c08fa6970809","base":"origin/main","tier":"refresh","block":0,"warn":1,"note":122} -->
