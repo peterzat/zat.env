@@ -1,30 +1,50 @@
-## Review — 2026-12-01 (commit: f79334b)
+## Review — 2026-12-01 (commit: a063501)
 
-**Summary:** Refresh review of f79334b (the session-start hook skips repos whose own config would run a command on fetch, refuses transports outside an allowlist, bounds the fetch by wall time, and gives plink `-batch`; CLAUDE.md's pre-bump check widened to the document-skills plugin root). The focus set (7 files changed since d400b50) covered the whole push; there was no already-reviewed set.
-- **Findings.** No BLOCK. Six WARNs over two /codefix cycles, all fixed: three from the first pass (a padded config bypassed the skip; rev-list ran the repo's git hooks through a partial clone's lazy fetch; the transport allowlist refused `git://` and remote helpers while the docs said only `ext::` and `fd::`), and three from the cycle-1 /security re-check (rev-list's lazy fetch still ran the repo's `core.fsmonitor` through auto-maintenance; a helper-form URL ran a repo alias; repo `http.*` and per-remote proxy keys could overwrite a file or send a credential to a host the repo chose). Four new NOTEs.
-- **Trade made by the fixes.** RISKY_KEYS now also lists `alias.*`, `http.*`, `remote.*.vcs`, and `remote.*.proxy`, so a repo with its own aliases or http settings (`http.postBuffer`, a per-repo `sslVerify`) gets no behind warning. This extends the same trade the user chose for a per-repo `core.sshCommand`, and README, hooks/README, and CLAUDE.md state it.
-- **Security.** /security scanned the 4 surface files changed since d400b50 (1 WARN), then re-checked after each fix cycle (3 WARN after cycle 1, 0 after cycle 2). Final: 0 BLOCK / 0 WARN / 35 NOTE. No secrets. The d400b50 WARN (repo config running commands on fetch) and the CLAUDE.md:79 pin-move NOTE are resolved.
-- **Tests.** tests/run-all.sh: 1302/1302 baseline, 1304/1304 after cycle 1, 1306/1306 after cycle 2 (new lint pins plus padded-config, alias-through-`file::`, and `http.cookieFile` tests).
+**Summary:** Refresh review of a063501 (tests for the gitProxy and alternateRefsCommand skips, and docs naming the alternateRefsCommand exception to "global config still applies"). The focus set covered the whole push; there was no already-reviewed set. The commit itself is clean and resolves two NOTEs from the f79334b review (the tests gap and the alternateRefsCommand docs).
+- **Findings.** No BLOCK. Three WARNs, all from /security, all in session-start hook code this push did not change, all fixed over two /codefix cycles: the repo's own `branch.<name>.remote`/`merge` values reached `git fetch` as options (`--upload-pack=<cmd>` ran a command; predates the hook's first push); a partial clone's lazy-fetch child ran maintenance and the repo's `core.fsmonitor`; and, from the cycle-1 re-check, git's own lazy fetch passed an option-shaped promisor name from the repo's config. Nine new NOTEs.
+- **Fixes.** The fetch now has `--end-of-options` and `-c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false`; the hook skips a repo whose own config names a remote, or sets `extensions.partialClone`, starting with `-`, and exports `GIT_NO_LAZY_FETCH=1`. Partial clones with ordinary names still warn.
+- **Security.** /security scanned the 4 surface files since f79334b (2 WARN), then re-checked after each cycle (1 WARN after cycle 1, 0 after cycle 2). Final: 0 BLOCK / 0 WARN / 37 NOTE. No secrets.
+- **Tests.** tests/run-all.sh: 1310/1310 baseline, 1313/1313 after cycle 1, 1320/1320 after cycle 2.
 - **Commit before pushing.** The fixes, SECURITY.md, and CODEREVIEW.md are uncommitted, and the gate refuses a push while tracked files have uncommitted changes.
 
 **External reviewers:**
 None configured.
 
 **Built-in review:**
-`/code-review high`: 4 findings, 4 kept after Step 6 (the padded-config bypass and the transport allowlist merged with inline WARNs; plink and the global alternateRefsCommand override kept as NOTEs).
+`/code-review high`: 3 findings, 3 kept after Step 6 (all NOTEs).
 
 ### Findings
 
+[NOTE] hooks/session-start-upstream.sh:69-74, 82-87 — (security) Both config skips decide with `printf ... | grep -E ... >/dev/null` under pipefail. GNU grep reads all its input, so the 2 MB padded-config test passes, but a grep that stops at its first match (ugrep, or a `grep -q` shim first on PATH) lets printf die of SIGPIPE, pipefail reads that as "no match", and the repo is fetched with its own command-running key in force. /security reproduced it with a shim. Hooks on this host get GNU grep 3.7; macOS and Git Bash were not checked. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Replace each pipe with a bash `case` (or `[[ =~ ]]`) match over the captured output, add a suite case with a `grep -q` shim on PATH, and update the lint pins. SECURITY.md has the exact replacement lines.
+
+[NOTE] tests/test-session-start-upstream.sh:311-329 — The cycle-1 test for a remote named `--upload-pack=<cmd>` now stops at the cycle-2 dash-name skip, so it no longer exercises `--end-of-options`, and its label ("is a name, not an option") no longer describes what it checks. Only the lint pin covers `--end-of-options`; the merge-value variant (an ordinary remote name with an option-shaped `branch.<name>.merge` and a matching fetch refspec) has no test. Confidence: high on the gap.
+  Suggested fix: Optional. Switch the test to the merge-value variant, which the dash-name skip does not catch.
+
+[NOTE] hooks/session-start-upstream.sh:117-119, CLAUDE.md:37, tests/lint-skills.sh:2206 — (security, also inline) The text says only git 2.45 and later read `GIT_NO_LAZY_FETCH`; this host's Ubuntu git 2.34.1 reads it through a distro backport, so the text understates where the second guard applies. Separately, its effect on a normal partial-clone fetch under a git that honors it is untested by the suite (the "still warns" control ran here, where the backport is present, so it held on this host). Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Say "git 2.45 and later, and distro builds with the 2024 lazy-fetch fix".
+
+[NOTE] hooks/session-start-upstream.sh:39 — (security, coverage) Newer git reads `fetch.bundleURI` from the repo's own config during a fetch, and RISKY_KEYS does not list it. Unverified: this host's git has no bundle-URI support. Confidence: low.
+  Suggested fix: Optional. Check on a git with bundle-URI support whether a repo-set value makes the fetch download from a host the repo chose; if so, add it to RISKY_KEYS.
+
+[NOTE] tests/test-session-start-upstream.sh — The cycle-1 maintenance fix (`-c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false`) has only a lint pin. /codefix wrote a partial-clone test that also passed against the unfixed hook and removed it; /security confirmed the fix by hand with GIT_TRACE. Confidence: high on the gap.
+  Suggested fix: Optional. Build the test from /security's reproduction, and check it fails against a063501's hook.
+
+[NOTE] hooks/session-start-upstream.sh:110-113 — (security) The fetch's source is the folder's own remote URL. A prepared folder that points it at a local path copies one of the user's own repos into that folder's object store at every session start (/security reproduced it). Matters only if the other party can read the folder afterwards. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Optional. Document it in hooks/README.md.
+
+[NOTE] hooks/session-start-upstream.sh:106-109, hooks/README.md:162-165 — (claude-code) The new text names `clone --reference` as the way a clone gets alternates. `clone --shared`, a local clone of a repo that has alternates, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` do too. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Give `--reference` as one example ("such as clone --reference or --shared").
+
+[NOTE] tests/test-session-start-upstream.sh:294-301 — (claude-code) The global core.alternateRefsCommand case has no in-suite control showing that this setup runs the command without the hook's override. Checked by hand in a scratch repo: a plain `git fetch` in a clone with the same alternates file runs the command, so the test is not vacuous today, and the commit message reports a mutation run. Confidence: low that it matters.
+  Suggested fix: Optional. Add a plain-fetch control that asserts the marker file is created.
+
+[NOTE] tests/test-session-start-upstream.sh:299 — (claude-code) The global case reuses `${T}/altstore`, created in the local altrefs case at line 244. Moving or deleting that block would leave the global case pointing at a missing directory. Confidence: high on the coupling, low on impact.
+  Suggested fix: Optional. Create the bare store in shared setup, or give the global case its own.
+Carried forward from the 2026-12-01 review of f79334b, still present, not re-checked this run:
+
 [NOTE] hooks/session-start-upstream.sh:86 — (also claude-code) The plink case matches "plink" anywhere in the ssh command string, so an OpenSSH command with `plink` in a path or option (`-i ~/.ssh/id_plinkhost`, a home dir like `/home/splinky`) gets `-batch`, which OpenSSH reads as `-b atch`; the fetch fails and the hook is silently off. Git identifies plink by the basename of the first word. `putty` (also plink-style) is not matched. Confidence: high on the mechanism, low on frequency.
   Suggested fix: Optional. Match the first word's basename against `plink`/`tortoiseplink` (with or without `.exe`), case-insensitively.
-
-[NOTE] hooks/session-start-upstream.sh:98 — (claude-code) `-c core.alternateRefsCommand=` also clears a value from the user's global config, while the hook comment (line 58-59) and hooks/README.md ("The same keys in your global config still apply") say global settings still apply. Repo-scope values are already skipped by RISKY_KEYS, so the override only ever changes the user's own setting. Confidence: high on the fact, low on impact.
-  Suggested fix: Optional. Drop the override, or name the exception in the docs.
-
-[NOTE] tests/test-session-start-upstream.sh:195-256 — The new section tests `core.sshCommand`, `uploadpack`, `credential.helper`, includes, and worktree config, but not `core.gitProxy` or `core.alternateRefsCommand` (lint pins only the regex text), nor a direct `ext::` remote URL with `protocol.ext.allow` (only the `insteadOf` rewrite). /security drove all of these by hand and none ran. Confidence: high on the gap, low on risk.
-  Suggested fix: Optional. Add `expect_skipped` cases for the two keys and a direct `ext::` URL case.
-
-[NOTE] f79334b — Mixed concerns, informational. Besides the repo-config skip, the commit carries the wall-time bound, plink `-batch`, the askpass doc, and the CLAUDE.md pre-bump check for the marketplace. The message names each as folded in from the d400b50 review, and each is small, so splitting would cost more than it gives.
 
 Carried forward from the 2026-12-01 review of d400b50, still present, not re-checked this run:
 
@@ -424,14 +444,11 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 ### Fixes Applied
 
 Cycle 1:
-- [WARN] hooks/session-start-upstream.sh:63 — (also claude-code) The skip check uses `grep -E ... >/dev/null` instead of `grep -qE`, so grep reads all of its input and a padded config can no longer make the writer die of SIGPIPE under pipefail. Lint pin updated; test added (risky key followed by 2 MB of risky config).
-- [WARN] hooks/session-start-upstream.sh:119 — (security) rev-list runs with `-c core.hooksPath=/dev/null`. Lint pin added.
-- [WARN] hooks/session-start-upstream.sh:94 — (also claude-code) `GIT_ALLOW_PROTOCOL=file:git:http:https:ssh`; the hook comment, README.md, hooks/README.md, and CLAUDE.md say every other transport, remote helpers included, is refused and such a repo gets no warning.
+- [WARN] hooks/session-start-upstream.sh:110-113 — (security) The fetch puts `--end-of-options` before `"${remote}" "${merge}"`, so an option-shaped `branch.<name>.remote` or `merge` value is a name, not an option. Lint pin, test (remote named `--upload-pack=<cmd>`; fails against a063501), and CLAUDE.md:37.
+- [WARN] hooks/session-start-upstream.sh:110-113 — (security) The fetch passes `-c core.fsmonitor= -c gc.auto=0 -c maintenance.auto=false`, which reach a partial clone's lazy-fetch child. Lint pin, CLAUDE.md:37, and hooks/README.md.
 
 Cycle 2:
-- [WARN] hooks/session-start-upstream.sh:129 — (security) rev-list adds `--missing=allow-promisor`, so in a partial clone missing HEAD it fails instead of fetching and running maintenance (and the repo's `core.fsmonitor`). Lint pin updated.
-- [WARN] hooks/session-start-upstream.sh:39 — (security) RISKY_KEYS adds `alias\..*` and `remote\..*\.vcs`, closing the helper-form URL route to a repo alias. Lint pin, test (`alias.remote-file` through a `file::` URL), and docs updated.
-- [WARN] hooks/session-start-upstream.sh:39 — (security) RISKY_KEYS adds `http\..*` and `remote\..*\.proxy`. Test (`http.cookieFile` with `http.saveCookies`) and docs updated.
+- [WARN] hooks/session-start-upstream.sh:76-87, 117-119 — (security) The hook skips a repo whose own config (local or worktree, includes followed) names a remote, or sets `extensions.partialClone`, starting with `-`, and exports `GIT_NO_LAZY_FETCH=1` for the fetch and rev-list. Tests (three promisor spellings, each failing against the cycle-1 hook; an ordinary partial clone still warns), three lint pins, CLAUDE.md:37, hooks/README.md, and the hook header.
 
 ### Accepted Risks
 
@@ -448,6 +465,6 @@ Cycle 2:
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-01, commit d400b50): Refresh review of 45e9dc8 (claude.ai sync off), 9c4cf72 (session-start upstream hook), and d400b50 (pinned Anthropic skills marketplace); 0 BLOCK / 1 WARN / 122 NOTE. The WARN (the session-start fetch running commands the repo's own config names) was held for a user decision; f79334b implements the chosen skip.*
+*Prior review (2026-12-01, commit f79334b): Refresh review of f79334b (session-start hook skips repos whose own config would run a command on fetch); 0 BLOCK, six WARNs fixed over two /codefix cycles (committed as 8f04e85), 122 NOTEs. This push resolves its tests-gap NOTE (gitProxy, alternateRefsCommand) and its alternateRefsCommand docs NOTE.*
 
-<!-- REVIEW_META: {"date":"2026-12-01","commit":"f79334b","reviewed_up_to":"f79334bc940094e2281452acbf0f097aeafe9666","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":122} -->
+<!-- REVIEW_META: {"date":"2026-12-01","commit":"a063501","reviewed_up_to":"a0635017e045622ece3fe29f9abaaf63cb0e60e3","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":128} -->
