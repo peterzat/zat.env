@@ -1261,22 +1261,74 @@ has "${SKILLS}/codereview/SKILL.md" "cost log" \
 has "${SKILLS}/codereview/SKILL.md" "mktemp.*/tmp/.*cost" \
   "codereview: cost log uses mktemp (no fixed /tmp path)"
 
-# Steps 5.5 and E.4 run review-external.sh synchronously. The Bash tool's
-# 2-minute default is shorter than the script's per-provider REVIEW_TIMEOUT, so
-# each step must state a Bash timeout that covers that default plus margin;
-# otherwise a large diff is cut off and moved to the background mid-review.
+# Steps 5.5 and E.4 run review-external.sh: E.4 once, synchronously; 5.5 twice,
+# the local provider in the background and the cloud providers synchronously.
+# The Bash tool's 2-minute default is shorter than the script's per-provider
+# REVIEW_TIMEOUT, so each call must state a Bash timeout that covers that
+# default plus margin; otherwise a large diff is cut off mid-review. Every
+# "<n> ms" in the step counts, and the step must state at least as many as it
+# has calls.
 EXT_DEFAULT_S=$(grep -oE 'REVIEW_TIMEOUT:-[0-9]+' "${REPO_DIR}/bin/review-external.sh" | head -1 | cut -d- -f2 || true)
-for ext_step in "5.5:^## Step 5.5:,^## Step 5.6:" "E.4:^### Step E.4:,^### Step E.5:"; do
-  ext_name="${ext_step%%:*}"; ext_bounds="${ext_step#*:}"
+for ext_step in "5.5:2:^## Step 5.5:,^## Step 5.6:" "E.4:1:^### Step E.4:,^### Step E.5:"; do
+  ext_name="${ext_step%%:*}"; ext_rest="${ext_step#*:}"
+  ext_min="${ext_rest%%:*}"; ext_bounds="${ext_rest#*:}"
   # "<n> ms" only: the prose may wrap before the word "timeout".
-  ext_ms=$(awk -v s="${ext_bounds%%,*}" -v e="${ext_bounds#*,}" '$0 ~ s {p=1; next} $0 ~ e {p=0} p' \
-    "${SKILLS}/codereview/SKILL.md" | grep -oE '[0-9]+ ms( |$)' | head -1 | cut -d' ' -f1 || true)
-  if [[ -n "${EXT_DEFAULT_S}" ]] && [[ -n "${ext_ms}" ]] && (( ext_ms >= (EXT_DEFAULT_S + 30) * 1000 )); then
-    pass "codereview: Step ${ext_name} Bash timeout (${ext_ms} ms) covers REVIEW_TIMEOUT default (${EXT_DEFAULT_S}s)"
+  ext_all=$(awk -v s="${ext_bounds%%,*}" -v e="${ext_bounds#*,}" '$0 ~ s {p=1; next} $0 ~ e {p=0} p' \
+    "${SKILLS}/codereview/SKILL.md" | grep -oE '[0-9]+ ms( |$)' | cut -d' ' -f1 || true)
+  ext_count=0; ext_low=""
+  for ext_ms in ${ext_all}; do
+    ext_count=$((ext_count + 1))
+    (( ext_ms >= (EXT_DEFAULT_S + 30) * 1000 )) || ext_low="${ext_low} ${ext_ms}"
+  done
+  if [[ -n "${EXT_DEFAULT_S}" ]] && (( ext_count >= ext_min )) && [[ -z "${ext_low}" ]]; then
+    pass "codereview: Step ${ext_name} Bash timeouts (${ext_count}) cover REVIEW_TIMEOUT default (${EXT_DEFAULT_S}s)"
   else
-    fail "codereview: Step ${ext_name} Bash timeout ('${ext_ms:-none}' ms) must be >= REVIEW_TIMEOUT default ('${EXT_DEFAULT_S:-none}'s) + 30s"
+    fail "codereview: Step ${ext_name} needs ${ext_min} Bash timeout(s) >= REVIEW_TIMEOUT default ('${EXT_DEFAULT_S:-none}'s) + 30s; found ${ext_count}, too low:${ext_low:- none}"
   fi
 done
+
+# The local provider sends nothing off the machine, so it starts in the
+# background after Step 3; the cloud providers run at Step 5.5, after the
+# secret check. Each Step 5.5 call names its providers: a bare call there
+# would run the local provider a second time. E.4 (external-only) runs all.
+S55=$(awk '/^## Step 5.5:/{p=1} /^## Step 5.6:/{p=0} p' "${SKILLS}/codereview/SKILL.md")
+has "${SKILLS}/codereview/SKILL.md" "and start the local external reviewer as Step 5.5 describes" \
+  "codereview: Step 3 starts the local external reviewer"
+if printf '%s\n' "${S55}" | grep -qF -- "review-external.sh --check --providers local 2>/dev/null && { mktemp /tmp/.claude-local-review-XXXXXX; mktemp /tmp/.claude-local-review-XXXXXX;"; then
+  pass "codereview: Step 5.5 starts the local provider only when one is configured"
+else
+  fail "codereview: Step 5.5 starts the local provider only when one is configured"
+fi
+if printf '%s\n' "${S55}" | grep -qF -- "| review-external.sh --providers local > <findings-file> 2> <status-file>" \
+  && printf '%s\n' "${S55}" | grep -qF -- "run_in_background"; then
+  pass "codereview: Step 5.5 runs the local provider in the background into two files"
+else
+  fail "codereview: Step 5.5 runs the local provider in the background into two files"
+fi
+if printf '%s\n' "${S55}" | grep -qF -- '| review-external.sh --providers openai,google 2>"${COST_LOG}"'; then
+  pass "codereview: Step 5.5 runs only the cloud providers synchronously"
+else
+  fail "codereview: Step 5.5 runs only the cloud providers synchronously"
+fi
+if printf '%s\n' "${S55}" | grep -qE -- '\| review-external\.sh( 2>|$)'; then
+  fail "codereview: every Step 5.5 review-external.sh call names its providers"
+else
+  pass "codereview: every Step 5.5 review-external.sh call names its providers"
+fi
+if printf '%s\n' "${S55}" | grep -q "Discard the local provider's output as well" \
+  && printf '%s\n' "${S55}" | grep -q "remove both files without reading them"; then
+  pass "codereview: a secret in the diff discards the local provider's output"
+else
+  fail "codereview: a secret in the diff discards the local provider's output"
+fi
+if printf '%s\n' "${S55}" | grep -q "do not poll for completion" \
+  && printf '%s\n' "${S55}" | grep -q "Do not read either file before this step"; then
+  pass "codereview: the local provider is collected on its notification, not polled or read early"
+else
+  fail "codereview: the local provider is collected on its notification, not polled or read early"
+fi
+has "${SKILLS}/codereview/SKILL.md" '\[local\] Discarded \(tree' \
+  "codereview: local output from a changed tree is discarded and recorded"
 
 # API keys reach curl on stdin (-H @-), never as an argument:
 # /proc/<pid>/cmdline is readable by every local account on a host without
@@ -1502,6 +1554,16 @@ has "${SCRIPT}" 'git log --oneline "\${RANGE}"' \
   "script: --range used for COMMIT_SUMMARY"
 has "${SCRIPT}" '\$\{UPSTREAM\}\.\.HEAD' \
   "script: @{upstream}..HEAD fallback retained when --range absent"
+
+# --providers: /codereview Step 5.5 runs the local provider and the cloud
+# providers as separate calls. A provider left out must not run, so the
+# cloud providers never receive a diff the secret check has not passed.
+has "${SCRIPT}" '\-\-providers\)' \
+  "script: --providers flag parsed"
+for prov in openai:OPENAI google:GOOGLE local:LOCAL; do
+  has "${SCRIPT}" "\",\\\$\{PROVIDERS\},\" == \*\",${prov%%:*},\"\* \]\] \|\| HAS_${prov#*:}=false" \
+    "script: --providers turns off ${prov%%:*} when it is not named"
+done
 
 # Provider call_* functions must use 'return' not 'exit' so a single provider
 # failure cannot abort the parallel run. Awk extracts function bodies and

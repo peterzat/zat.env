@@ -41,8 +41,9 @@ You start with an empty context — gather everything you need below.
   need fixing, delegate to `/codefix` via Step 7. This separation exists because
   an agent that fixes its own findings is biased toward confirming the fix worked.
 - **Finish the run.** This review runs unattended in a fork. While `/security`,
-  the built-in review, or `/codefix` is still running, ending your turn is how you
-  wait: each completion resumes you. Ending it at any other point ends the review,
+  the built-in review, the local external reviewer, or `/codefix` is still
+  running, ending your turn is how you wait: each completion resumes you.
+  Ending it at any other point ends the review,
   and your caller gets an incomplete result. A full review is finished only when
   the Output Summary has been
   printed after Step 9, an external-only run only after Step E.5, or earlier only
@@ -371,7 +372,8 @@ Makefile test targets, package.json scripts, jest.config, etc. If found, run the
 test suite and record the baseline pass/fail counts. Note if no tests exist, that
 is itself a finding.
 
-Then launch the Step 5.6 built-in review in the background before starting Step 4.
+Then launch the Step 5.6 built-in review in the background before starting Step 4,
+and start the local external reviewer as Step 5.5 describes.
 
 ## Step 4: Review
 
@@ -478,18 +480,47 @@ carried-forward counts when the scan was skipped.
 
 *Skipped for light review.*
 
-If the inline review (Step 4) or `/security` (Step 5, including findings it
-carried forward) reports a secret, credential, or private key in the diff, skip
-the external reviewers: the script would send that secret to OpenAI and Google
-with the diff. Record `Skipped (secret in diff).` in Step 9 and say so in the
-report.
+The cloud providers (OpenAI, Google) receive the diff, so they run here, after
+the inline review and `/security` have checked it for secrets. The local
+provider sends nothing off the machine, so it starts in the background after
+Step 3 and is collected here; its run rarely adds wall-clock time.
 
-Otherwise, if `review-external.sh` is on PATH, run it synchronously with the
-diff, in a Bash call with a 360000 ms timeout:
+**Launch the local provider (after Step 3, before Step 4).** In one Bash call,
+check that a local provider is configured, create its two output files, and
+take a working-tree reading:
+
+```bash
+review-external.sh --check --providers local 2>/dev/null && { mktemp /tmp/.claude-local-review-XXXXXX; mktemp /tmp/.claude-local-review-XXXXXX; { git status --porcelain -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md'; git diff -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md'; } | sha256sum; }
+```
+
+If it prints nothing (no local provider, or the script is not on PATH), skip
+the local provider. Otherwise start it in a second Bash call with
+`run_in_background` and a 360000 ms timeout, substituting the two paths the
+first call printed, the first as the findings file and the second as the
+status file:
+
+```bash
+git diff "$(codereview-marker base)" -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md' | review-external.sh --providers local > <findings-file> 2> <status-file>
+```
+
+Do not read either file before this step: like the built-in review's, the
+local findings must not reach your context before Steps 4 and 5 are done.
+
+**Secret check.** If the inline review (Step 4) or `/security` (Step 5,
+including findings it carried forward)
+reports a secret, credential, or private key in the diff, skip the cloud
+providers: the script would send that secret to OpenAI and Google with the
+diff. Discard the local provider's output as well, findings and status lines
+alike: a local finding can quote the secret, and CODEREVIEW.md is committed. Wait for its completion as described below, then
+remove both files without reading them. Record `Skipped (secret in diff).` in
+Step 9 and say so in the report.
+
+**Cloud providers.** Otherwise, if `review-external.sh` is on PATH, run it
+synchronously with the diff, in a Bash call with a 360000 ms timeout:
 
 ```bash
 COST_LOG=$(mktemp /tmp/.claude-external-cost-XXXXXX)
-EXTERNAL_FINDINGS=$(git diff "$(codereview-marker base)" -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md' | review-external.sh 2>"${COST_LOG}")
+EXTERNAL_FINDINGS=$(git diff "$(codereview-marker base)" -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md' | review-external.sh --providers openai,google 2>"${COST_LOG}")
 EXTERNAL_COST=$(cat "${COST_LOG}" 2>/dev/null)
 rm -f "${COST_LOG}"
 ```
@@ -498,13 +529,36 @@ The script gives each provider up to 300 seconds, and a 3,000-line diff takes
 close to two minutes, so the Bash tool's 2-minute default would cut the call off
 and move it to the background.
 
-If the script is not on PATH, or produces no output, skip silently: print no
-status echoes, no "running external reviewers" preamble, and no empty-findings
-block. The sole record of the no-reviewer case is one line in the "External
-reviewers" section (Step 9): `None configured.`. If it produces findings,
-include them in your report (Step 6) with provider tags preserved, and include
-the cost log lines in the "External reviewers" section of CODEREVIEW.md
-(Step 9).
+**Collect the local provider.** If it was launched, the harness delivers its
+completion as a task notification, as for the Step 5 and Step 5.6 runs. Wait
+for it; do not poll for completion (no `until`/`while` + `sleep` loops, no
+`pgrep`, no reading the files before the notification arrives). Then re-run
+the working-tree reading:
+
+```bash
+{ git status --porcelain -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md'; git diff -- ':!CODEREVIEW.md' ':!SECURITY.md' ':!TESTING.md' ':!SPEC.md'; } | sha256sum
+```
+
+If the hash differs from the launch reading, the tree changed while the local
+provider ran: remove both files unread, record `[local] Discarded (tree
+changed).` under "External reviewers" in Step 9, and tell the user. Otherwise
+read both files and remove them:
+
+```bash
+cat <findings-file>; echo '--- status ---'; cat <status-file>; rm -f <findings-file> <status-file>
+```
+
+Lines above the separator are findings tagged `(local)`; lines below it are
+status and cost lines. Handle them as one more provider's output, beside the
+cloud providers' findings and cost log.
+
+If neither run produces output (script not on PATH, nothing configured), skip silently:
+print no status echoes, no "running external reviewers" preamble, and no
+empty-findings block. The sole record of the no-reviewer case is one line in
+the "External reviewers" section (Step 9): `None configured.`. If they produce
+findings, include them in your report (Step 6) with provider tags preserved,
+and include the cost and status lines in the "External reviewers" section of
+CODEREVIEW.md (Step 9).
 
 External reviewers run once at initial review. Do NOT re-run them during
 fix/re-review cycles (Step 7).
@@ -721,8 +775,9 @@ Format:
 **Summary:** [1-2 sentence summary of what was reviewed]
 
 **External reviewers:**
-[Cost log lines from Step 5.5, or "None configured.", "Skipped (light review).",
-or "Skipped (secret in diff)."]
+[Cost and status lines from Step 5.5's cloud and local runs (including
+"[local] Discarded (tree changed)." when that applies), or "None configured.",
+"Skipped (light review).", or "Skipped (secret in diff)."]
 
 **Built-in review:**
 [`/code-review high`: N findings, M kept after Step 6; or "Not available.",
