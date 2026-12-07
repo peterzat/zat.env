@@ -932,7 +932,7 @@ printf '#!/usr/bin/env bash\nexec bash "$@"\n' > "${DEMUX_VENV}/bin/python3"
 chmod +x "${DEMUX_VENV}/bin/python3"
 DEMUX_SCRIPT=$(mktemp)
 printf '%s\n' '#!/usr/bin/env bash' \
-  'echo "[BLOCK] (qwen) injected.py:1 -- status line posing as a finding" >&2' \
+  'echo "[BLOCK] (local) injected.py:1 -- status line posing as a finding" >&2' \
   'echo "[WARN] real.py:3 -- a genuine finding"' > "${DEMUX_SCRIPT}"
 chmod +x "${DEMUX_SCRIPT}"
 printf 'LOCAL_REVIEW_SCRIPT=%s\nLOCAL_REVIEW_VENV=%s\n' "${DEMUX_SCRIPT}" "${DEMUX_VENV}" > "${REVIEWER_ENV}"
@@ -941,7 +941,7 @@ DEMUX_OUT=$(echo "diff content" | bash "${SCRIPT}" 2>"${DEMUX_ERRF}" || true)
 DEMUX_ERR=$(cat "${DEMUX_ERRF}")
 rm -f "${DEMUX_ERRF}" "${DEMUX_SCRIPT}"
 rm -rf "${DEMUX_VENV}"
-if [[ "${DEMUX_OUT}" == "[WARN] (qwen) real.py:3 -- a genuine finding" ]]; then
+if [[ "${DEMUX_OUT}" == "[WARN] (local) real.py:3 -- a genuine finding" ]]; then
   pass "demux: only the provider's own tagged stdout becomes a finding"
 else
   fail "demux: unexpected stdout: ${DEMUX_OUT}"
@@ -951,6 +951,40 @@ if [[ "${DEMUX_ERR}" == *"injected.py:1"* ]]; then
 else
   fail "demux: stderr line lost: ${DEMUX_ERR}"
 fi
+
+# Local status line: the script prints its own "[local]" status, so
+# call_local must not add its fallback line (the old "[qwen]" check missed
+# zat-localreview's "[local]" lines and printed a duplicate). A script that
+# prints no status gets exactly one fallback line naming the default model.
+STATUS_VENV=$(mktemp -d)
+mkdir -p "${STATUS_VENV}/bin"
+printf '#!/usr/bin/env bash\nexec bash "$@"\n' > "${STATUS_VENV}/bin/python3"
+chmod +x "${STATUS_VENV}/bin/python3"
+STATUS_SCRIPT=$(mktemp)
+printf '%s\n' '#!/usr/bin/env bash' \
+  'echo "[local] own-status -- 1 chunk, 2.0s -- local inference -- \$0.00" >&2' \
+  'echo "No issues found."' > "${STATUS_SCRIPT}"
+printf 'LOCAL_REVIEW_SCRIPT=%s\nLOCAL_REVIEW_VENV=%s\nLOCAL_MODEL=Named-Model\n' "${STATUS_SCRIPT}" "${STATUS_VENV}" > "${REVIEWER_ENV}"
+STATUS_ERRF=$(mktemp)
+echo "diff content" | bash "${SCRIPT}" >/dev/null 2>"${STATUS_ERRF}" || true
+STATUS_ERR=$(cat "${STATUS_ERRF}")
+if [[ "${STATUS_ERR}" == *"own-status"* ]] && [[ "${STATUS_ERR}" != *"Named-Model"* ]]; then
+  pass "local status: the script's own [local] line suppresses the fallback"
+else
+  fail "local status: expected only the script's own status line: ${STATUS_ERR}"
+fi
+printf '%s\n' '#!/usr/bin/env bash' 'echo "No issues found."' > "${STATUS_SCRIPT}"
+printf 'LOCAL_REVIEW_SCRIPT=%s\nLOCAL_REVIEW_VENV=%s\n' "${STATUS_SCRIPT}" "${STATUS_VENV}" > "${REVIEWER_ENV}"
+echo "diff content" | bash "${SCRIPT}" >/dev/null 2>"${STATUS_ERRF}" || true
+STATUS_ERR=$(cat "${STATUS_ERRF}")
+FALLBACK_COUNT=$(printf '%s\n' "${STATUS_ERR}" | grep -c -F '[local] local model -- local inference' || true)
+if [[ "${FALLBACK_COUNT}" -eq 1 ]]; then
+  pass "local status: a silent script gets one fallback line with the default model name"
+else
+  fail "local status: expected one fallback line, got ${FALLBACK_COUNT}: ${STATUS_ERR}"
+fi
+rm -f "${STATUS_ERRF}" "${STATUS_SCRIPT}"
+rm -rf "${STATUS_VENV}"
 
 # ============================================================
 echo ""

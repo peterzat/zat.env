@@ -1475,7 +1475,7 @@ has "${SCRIPT}" 'sed.*openai' \
   "script: tags openai findings with provider name"
 has "${SCRIPT}" 'sed.*google' \
   "script: tags google findings with provider name"
-has "${SCRIPT}" 'sed.*qwen' \
+has "${SCRIPT}" 'sed.*local' \
   "script: tags local findings with provider name"
 has "${SCRIPT}" "exit 0" \
   "script: default path exits 0 (fail-open)"
@@ -2037,7 +2037,7 @@ has "${REPO_DIR}/bin/review-external.sh" 'finding_re="\^\\\[\(BLOCK\|WARN\|NOTE\
   "security: review-external.sh demux requires the provider's own tag"
 has "${REPO_DIR}/bin/review-external.sh" '=~ \$\{finding_re\}' \
   "security: review-external.sh demux matches each line against its provider's tag"
-has "${REPO_DIR}/bin/review-external.sh" '^demux qwen "\$\{LOCAL_OUT\}" "\$\{LOCAL_ERR\}"' \
+has "${REPO_DIR}/bin/review-external.sh" '^demux local "\$\{LOCAL_OUT\}" "\$\{LOCAL_ERR\}"' \
   "security: review-external.sh demuxes each provider with its own tag and files"
 
 # --- Skill frontmatter ---

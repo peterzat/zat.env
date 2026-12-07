@@ -163,11 +163,13 @@ if [[ ! -f "${REVIEWER_ENV}" ]]; then
 # GEMINI_MODEL=gemini-3.1-pro-preview
 # GEMINI_EFFORT=high   # thinking level low|medium|high, or a number for a 2.5 model's budget
 
-# --- Local (qwen) ---
-# Requires: git clone + setup.sh in ~/src/qwen-2.5-localreview/
-# LOCAL_REVIEW_SCRIPT=${HOME}/src/qwen-2.5-localreview/review.py
-# LOCAL_REVIEW_VENV=${HOME}/src/qwen-2.5-localreview/.venv
-# LOCAL_MODEL=Qwen/Qwen2.5-Coder-14B-Instruct-AWQ
+# --- Local ---
+# zat-localreview (https://github.com/peterzat/zat-localreview), tuned for a
+# 20 GB RTX 4000 SFF Ada: clone to ~/src/zat-localreview and run ./setup.sh.
+# Any script with the interface described in review-external.sh also works.
+# LOCAL_REVIEW_SCRIPT=${HOME}/src/zat-localreview/review.py
+# LOCAL_REVIEW_VENV=${HOME}/src/zat-localreview/.venv
+# LOCAL_MODEL="Gemma 4 26B-A4B (3-sample union)"
 ENVEOF
   echo "    Created ${REVIEWER_ENV} (all providers commented out)"
 else
@@ -175,11 +177,13 @@ else
   if ! grep -q 'LOCAL_REVIEW_SCRIPT' "${REVIEWER_ENV}"; then
     cat >> "${REVIEWER_ENV}" <<'ENVEOF'
 
-# --- Local (qwen) ---
-# Requires: git clone + setup.sh in ~/src/qwen-2.5-localreview/
-# LOCAL_REVIEW_SCRIPT=${HOME}/src/qwen-2.5-localreview/review.py
-# LOCAL_REVIEW_VENV=${HOME}/src/qwen-2.5-localreview/.venv
-# LOCAL_MODEL=Qwen/Qwen2.5-Coder-14B-Instruct-AWQ
+# --- Local ---
+# zat-localreview (https://github.com/peterzat/zat-localreview), tuned for a
+# 20 GB RTX 4000 SFF Ada: clone to ~/src/zat-localreview and run ./setup.sh.
+# Any script with the interface described in review-external.sh also works.
+# LOCAL_REVIEW_SCRIPT=${HOME}/src/zat-localreview/review.py
+# LOCAL_REVIEW_VENV=${HOME}/src/zat-localreview/.venv
+# LOCAL_MODEL="Gemma 4 26B-A4B (3-sample union)"
 ENVEOF
     echo "    Appended local reviewer section to ${REVIEWER_ENV}"
   else

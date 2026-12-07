@@ -156,7 +156,8 @@ unwrapped.
 
 **Not applicable on macOS.** `hw-bootstrap.sh` targets Ubuntu (apt, NVIDIA
 drivers, Docker, Tailscale) and should not be run. `claude/references/ml-gpu.md`
-and `networking.md` describe the Linux GPU box.
+and `networking.md` describe the Linux GPU box. The local reviewer,
+zat-localreview, needs an NVIDIA GPU and CUDA.
 
 **Optional.** `bin/zatmux` needs `tmux` (`brew install tmux`). `shellcheck`
 (`brew install shellcheck`) is only needed to run the full test suite; without
@@ -197,7 +198,7 @@ What differs on Windows:
   `bc`, so cost estimates use `awk`. `chmod` is advisory on NTFS; the marker
   directory and the reviewer `.env` rely on the user profile's default ACL.
 - **Not applicable:** `hw-bootstrap.sh`, `bin/zatmux` (no `tmux`), the local
-  Qwen reviewer, and `claude/references/ml-gpu.md` and `networking.md`.
+  reviewer (zat-localreview), and `claude/references/ml-gpu.md` and `networking.md`.
   `claude/references/windows.md` tells Claude about Python, paths, and native
   tools on Windows.
 
@@ -371,7 +372,7 @@ For external or cloned projects, SPEC.md describes what you are building or chan
 
 **Builder/verifier separation.** The reviewer never fixes code itself. When BLOCK or WARN findings exist, it writes CODEREVIEW.md and delegates to `/codefix`, a separate skill that runs in its own forked context with no memory of the review's reasoning. Codefix reads findings as a spec and applies minimal fixes. The reviewer then re-evaluates independently. No agent grades its own work.
 
-**External reviewers (optional).** When API keys are configured in `~/.config/claude-reviewers/.env`, the codereview skill pipes the diff through `review-external.sh` to get independent findings from OpenAI and/or Google models. A local GPU reviewer (Qwen2.5-Coder-14B via [qwen-2.5-localreview](https://github.com/peterzat/qwen-2.5-localreview)) is also supported: useful as a fast second opinion at zero API cost, though the 14B model produces more false positives than cloud models and should not be treated as authoritative. Findings are tagged with the provider name. All external reviewers fail open: missing config, empty input, API errors, or absent local setup produce no findings. Runs once at initial review, not during fix/re-review cycles. When the inline review or `/security` reports a secret, credential, or private key in the diff, the external reviewers are skipped, so the secret is not sent to the providers.
+**External reviewers (optional).** When API keys are configured in `~/.config/claude-reviewers/.env`, the codereview skill pipes the diff through `review-external.sh` to get independent findings from OpenAI and/or Google models. A local GPU reviewer is also supported, at zero API cost: [zat-localreview](https://github.com/peterzat/zat-localreview) runs Gemma 4 26B-A4B on one 20 GB card. On 53 real defects it found about 13, and on a defect-free diff it raises about 3 wrong findings, so treat it as a second opinion, not an authority. Any script with the interface described at the top of `review-external.sh` can take its place. Findings are tagged with the provider name. All external reviewers fail open: missing config, empty input, API errors, or absent local setup produce no findings. Runs once at initial review, not during fix/re-review cycles. When the inline review or `/security` reports a secret, credential, or private key in the diff, the external reviewers are skipped, so the secret is not sent to the providers.
 
 **External-only mode (`/codereview external`).** A separate dispatch on `/codereview` runs only the configured external reviewers on an arbitrary diff. The default scope is `<upstream>..HEAD` (matching the full review's diff window), but a single ref like `/codereview external v1.3` reviews `v1.3..HEAD`, an explicit `<from>..<to>` or `<from>...<to>` is used verbatim, and natural-language phrasings like "since v1.3" or "last 5 commits" are normalized before validation. The mode does NOT mutate CODEREVIEW.md, write the push marker, or invoke `/codefix`; output is terminal-only with a footer making the no-mutation contract explicit. Unlike the full review's silent fail-open, external-only fails loudly with a pointer to the env file when no providers are configured (via `review-external.sh --check`). Headline use case: span-of-release second opinions like `/codereview external v1.3` to ask the cloud models "what stands out across this whole release?" without disturbing any working files. Pre-PR sanity checks and cross-model audits are also natural fits.
 

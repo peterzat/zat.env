@@ -72,7 +72,7 @@ Parse `$ARGUMENTS` (trimmed of leading/trailing whitespace):
 ## External-Only Mode
 
 External-Only Mode runs ONLY the configured external reviewers (OpenAI,
-Google, local Qwen) on a chosen diff. It does NOT perform Claude's own
+Google, local) on a chosen diff. It does NOT perform Claude's own
 review, security scan, test run, or any fix loop. It does NOT write to
 CODEREVIEW.md, write the push marker, or invoke /codefix. Use it for
 second-opinion checks on arbitrary commit ranges where a full /codereview

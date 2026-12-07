@@ -28,7 +28,12 @@ set -euo pipefail
 #   GEMINI_API_KEY, GEMINI_MODEL (default: gemini-3.1-pro-preview),
 #     GEMINI_EFFORT (default: high; a level low|medium|high is sent as thinkingLevel,
 #     a number as thinkingBudget; a pinned gemini-2.5 model defaults to budget 32768)
-#   LOCAL_REVIEW_SCRIPT, LOCAL_REVIEW_VENV, LOCAL_MODEL (optional local GPU reviewer)
+#   LOCAL_REVIEW_SCRIPT, LOCAL_REVIEW_VENV, LOCAL_MODEL (optional local reviewer)
+#     Run as: ${LOCAL_REVIEW_VENV}/bin/python3 ${LOCAL_REVIEW_SCRIPT} --system FILE --input FILE
+#     (FILEs: the review instructions below; the commit list plus the diff).
+#     stdout: findings as "[SEVERITY] file:line -- description", or
+#     "No issues found."; stderr: status lines, prefixed "[local]".
+#     LOCAL_MODEL names the model in status output only.
 #   REVIEW_TIMEOUT (default: 300, per-provider seconds)
 #
 # Output (stdout): [SEVERITY] (provider) file:line -- description
@@ -169,7 +174,7 @@ if ${CHECK_ONLY}; then
     any_configured=true
   fi
   if ${HAS_LOCAL}; then
-    echo "local: ${LOCAL_MODEL:-Qwen2.5-Coder-14B-Instruct-AWQ}" >&2
+    echo "local: ${LOCAL_MODEL:-local model}" >&2
     any_configured=true
   fi
   if ! ${any_configured}; then
@@ -489,14 +494,14 @@ call_google() {
   done
 }
 
-# --- Provider: Local (qwen) ---
+# --- Provider: Local ---
 
 call_local() {
   local script="${LOCAL_REVIEW_SCRIPT}"
   local venv="${LOCAL_REVIEW_VENV}"
   local python="${venv}/bin/python3"
   if [[ ! -x "${python}" ]]; then
-    echo "[qwen] venv python not found at ${python}, skipping" >&2
+    echo "[local] venv python not found at ${python}, skipping" >&2
     return 0
   fi
 
@@ -513,11 +518,11 @@ call_local() {
     stderr_content=$(cat "${stderr_file}")
     rm -f "${stderr_file}"
     if [[ ${exit_code} -eq 124 ]]; then
-      echo "[qwen] Timed out after ${TIMEOUT}s, skipping" >&2
+      echo "[local] Timed out after ${TIMEOUT}s, skipping" >&2
     elif [[ ${exit_code} -eq 137 ]]; then
-      echo "[qwen] Killed by OOM killer (exit 137), skipping" >&2
+      echo "[local] Killed by OOM killer (exit 137), skipping" >&2
     else
-      echo "[qwen] Script failed (exit ${exit_code}), skipping" >&2
+      echo "[local] Script failed (exit ${exit_code}), skipping" >&2
     fi
     [[ -n "${stderr_content}" ]] && echo "${stderr_content}" >&2
     return 0
@@ -529,23 +534,23 @@ call_local() {
   rm -f "${stderr_file}"
   [[ -n "${stderr_content}" ]] && echo "${stderr_content}" >&2
 
-  # Emit a status line only if review.py didn't produce its own.
-  if [[ "${stderr_content}" != *"[qwen]"* ]]; then
-    local model_name="${LOCAL_MODEL:-Qwen2.5-Coder-14B-Instruct-AWQ}"
-    echo "[qwen] ${model_name} -- local inference -- \$0.00" >&2
+  # Emit a status line only if the script did not print its own.
+  if [[ "${stderr_content}" != *"[local]"* ]]; then
+    local model_name="${LOCAL_MODEL:-local model}"
+    echo "[local] ${model_name} -- local inference -- \$0.00" >&2
   fi
 
   if [[ -z "${output}" ]]; then
-    echo "[qwen] Empty response, skipping" >&2
+    echo "[local] Empty response, skipping" >&2
     return 0
   fi
 
   # Tag findings with provider
   echo "${output}" | while IFS= read -r line; do
     if [[ "${line}" =~ ^\[(BLOCK|WARN|NOTE)\] ]]; then
-      echo "${line}" | sed -E 's/^\[([A-Z]+)\]/[\1] (qwen)/'
+      echo "${line}" | sed -E 's/^\[([A-Z]+)\]/[\1] (local)/'
     elif [[ "${line}" == "No issues found." ]]; then
-      echo "[qwen] No issues found." >&2
+      echo "[local] No issues found." >&2
     fi
   done
 }
@@ -612,4 +617,4 @@ demux() {
 }
 demux openai "${OPENAI_OUT}" "${OPENAI_ERR}"
 demux google "${GOOGLE_OUT}" "${GOOGLE_ERR}"
-demux qwen "${LOCAL_OUT}" "${LOCAL_ERR}"
+demux local "${LOCAL_OUT}" "${LOCAL_ERR}"
