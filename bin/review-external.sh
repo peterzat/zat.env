@@ -9,6 +9,7 @@ set -euo pipefail
 #   git diff origin/main | review-external.sh                    # default: review the piped diff
 #   git diff v1.3..HEAD  | review-external.sh --range v1.3..HEAD # match COMMITS context to range
 #   review-external.sh --check                                   # report configured providers
+#   git diff origin/main | review-external.sh --providers local  # run only the local provider
 #
 # --check: does not read stdin. Loads config and prints one stderr line per
 # configured provider (model + effort/budget). Exits 0 if any provider is
@@ -16,6 +17,13 @@ set -euo pipefail
 # /codereview external as a pre-flight gate so an explicit invocation fails
 # loudly when nothing is configured. The default no-flag path keeps its
 # silent-exit-0 fallback so /codereview Step 5.5 stays fail-open.
+#
+# --providers <list>: run (or, with --check, report) only the named providers,
+# a comma-separated subset of openai, google, local. A named provider that is
+# not configured is skipped as usual. /codereview starts the local provider in
+# the background after its Step 3 with --providers local, and runs the cloud
+# providers at Step 5.5 with --providers openai,google, because the diff may
+# go to OpenAI and Google only after the review has checked it for secrets.
 #
 # --range <git-range>: use the given range for the COMMITS context block
 # prepended to the user message. When absent, the script falls back to
@@ -47,55 +55,71 @@ set -euo pipefail
 
 CHECK_ONLY=false
 RANGE=""
-case "${1:-}" in
-  --check)
-    if [[ $# -gt 1 ]]; then
-      echo "review-external.sh: --check takes no further arguments" >&2
-      echo "Usage: review-external.sh [--check]" >&2
-      exit 2
-    fi
-    CHECK_ONLY=true
-    ;;
-  --range)
-    if [[ $# -lt 2 ]]; then
-      echo "review-external.sh: --range requires a git range argument" >&2
-      echo "Usage: review-external.sh [--check] [--range <git-range>]" >&2
-      exit 2
-    fi
-    if [[ $# -gt 2 ]]; then
-      echo "review-external.sh: --range takes one argument" >&2
-      echo "Usage: review-external.sh [--check] [--range <git-range>]" >&2
-      exit 2
-    fi
-    RANGE="$2"
-    if [[ -z "${RANGE}" ]]; then
-      echo "review-external.sh: --range requires a non-empty git range argument" >&2
-      echo "Usage: review-external.sh [--check] [--range <git-range>]" >&2
-      exit 2
-    fi
-    ;;
-  --range=*)
-    if [[ $# -gt 1 ]]; then
-      echo "review-external.sh: --range takes one argument" >&2
-      echo "Usage: review-external.sh [--check] [--range <git-range>]" >&2
-      exit 2
-    fi
-    RANGE="${1#--range=}"
-    if [[ -z "${RANGE}" ]]; then
-      echo "review-external.sh: --range requires a git range argument" >&2
-      echo "Usage: review-external.sh [--check] [--range <git-range>]" >&2
-      exit 2
-    fi
-    ;;
-  '')
-    : # default: read diff from stdin
-    ;;
-  *)
-    echo "review-external.sh: unknown argument '${1}'" >&2
-    echo "Usage: review-external.sh [--check] [--range <git-range>]" >&2
-    exit 2
-    ;;
-esac
+RANGE_SET=false
+PROVIDERS=""
+USAGE="Usage: review-external.sh [--check] [--range <git-range>] [--providers <list>]"
+usage_error() {
+  echo "review-external.sh: $1" >&2
+  echo "${USAGE}" >&2
+  exit 2
+}
+# Each name in --providers must be a provider; anything else, an empty name
+# included, is a usage error.
+set_providers() {
+  local list="$1" rest name
+  [[ -n "${list}" ]] || usage_error "--providers requires a comma-separated list (openai, google, local)"
+  rest="${list},"
+  while [[ -n "${rest}" ]]; do
+    name="${rest%%,*}"
+    rest="${rest#*,}"
+    case "${name}" in
+      openai|google|local) ;;
+      *) usage_error "--providers: unknown provider '${name}' (expected openai, google, local)" ;;
+    esac
+  done
+  PROVIDERS="${list}"
+}
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check)
+      CHECK_ONLY=true
+      shift
+      ;;
+    --range)
+      [[ $# -ge 2 ]] || usage_error "--range requires a git range argument"
+      ${RANGE_SET} && usage_error "--range takes one argument"
+      [[ -n "$2" ]] || usage_error "--range requires a non-empty git range argument"
+      RANGE="$2"; RANGE_SET=true
+      shift 2
+      ;;
+    --range=*)
+      ${RANGE_SET} && usage_error "--range takes one argument"
+      RANGE="${1#--range=}"; RANGE_SET=true
+      [[ -n "${RANGE}" ]] || usage_error "--range requires a git range argument"
+      shift
+      ;;
+    --providers)
+      [[ $# -ge 2 ]] || usage_error "--providers requires a comma-separated list (openai, google, local)"
+      set_providers "$2"
+      shift 2
+      ;;
+    --providers=*)
+      set_providers "${1#--providers=}"
+      shift
+      ;;
+    *)
+      if ${CHECK_ONLY}; then
+        usage_error "--check takes no further arguments (except --providers)"
+      elif ${RANGE_SET}; then
+        usage_error "--range takes one argument"
+      fi
+      usage_error "unknown argument '${1}'"
+      ;;
+  esac
+done
+if ${CHECK_ONLY} && ${RANGE_SET}; then
+  usage_error "--check takes no further arguments (except --providers)"
+fi
 
 # A range beginning with `-` is parsed by git as an option, not a revision.
 # `git log --oneline --output=<path>` truncates and overwrites that path, so an
@@ -135,6 +159,11 @@ HAS_LOCAL=false
 [[ -n "${GEMINI_API_KEY:-}" ]] && HAS_GOOGLE=true
 if [[ -n "${LOCAL_REVIEW_SCRIPT:-}" ]] && [[ -n "${LOCAL_REVIEW_VENV:-}" ]] && [[ -f "${LOCAL_REVIEW_SCRIPT:-}" ]]; then
   HAS_LOCAL=true
+fi
+if [[ -n "${PROVIDERS}" ]]; then
+  [[ ",${PROVIDERS}," == *",openai,"* ]] || HAS_OPENAI=false
+  [[ ",${PROVIDERS}," == *",google,"* ]] || HAS_GOOGLE=false
+  [[ ",${PROVIDERS}," == *",local,"* ]] || HAS_LOCAL=false
 fi
 
 # Model defaults and lifecycle. Check these when a provider retires a model:
@@ -178,7 +207,7 @@ if ${CHECK_ONLY}; then
     any_configured=true
   fi
   if ! ${any_configured}; then
-    echo "No external reviewers configured." >&2
+    echo "No external reviewers configured${PROVIDERS:+ among --providers ${PROVIDERS}}." >&2
     echo "Edit ${REVIEWER_ENV} to set OPENAI_API_KEY, GEMINI_API_KEY, or LOCAL_REVIEW_SCRIPT." >&2
     exit 1
   fi

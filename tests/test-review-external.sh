@@ -988,6 +988,94 @@ rm -rf "${STATUS_VENV}"
 
 # ============================================================
 echo ""
+echo "==> --providers selects which providers run"
+# ============================================================
+#
+# /codereview starts the local provider early with --providers local and runs
+# the cloud providers later with --providers openai,google, after the secret
+# check. A provider left out must not run: for the cloud providers that means
+# the diff never reaches curl.
+
+PROV_DIR=$(mktemp -d)
+mkdir -p "${PROV_DIR}/venv/bin" "${PROV_DIR}/bin"
+printf '#!/usr/bin/env bash\nexec bash "$@"\n' > "${PROV_DIR}/venv/bin/python3"
+chmod +x "${PROV_DIR}/venv/bin/python3"
+printf '%s\n' '#!/usr/bin/env bash' \
+  "touch '${PROV_DIR}/local-ran'" \
+  'echo "[NOTE] l.py:1 -- local finding"' > "${PROV_DIR}/review.py"
+printf '%s\n' '#!/usr/bin/env bash' "touch '${PROV_DIR}/curl-ran'" 'exit 7' > "${PROV_DIR}/bin/curl"
+chmod +x "${PROV_DIR}/bin/curl"
+printf 'OPENAI_API_KEY=fake-openai-key\nGEMINI_API_KEY=fake-google-key\nLOCAL_REVIEW_SCRIPT=%s\nLOCAL_REVIEW_VENV=%s\n' \
+  "${PROV_DIR}/review.py" "${PROV_DIR}/venv" > "${REVIEWER_ENV}"
+
+PROV_OUT=$(echo "diff content" | PATH="${PROV_DIR}/bin:${PATH}" bash "${SCRIPT}" --providers local 2>/dev/null || true)
+if [[ "${PROV_OUT}" == "[NOTE] (local) l.py:1 -- local finding" ]] && [[ ! -e "${PROV_DIR}/curl-ran" ]]; then
+  pass "--providers local: the local provider runs and no cloud provider calls curl"
+else
+  fail "--providers local: stdout=${PROV_OUT} curl-ran=$([[ -e "${PROV_DIR}/curl-ran" ]] && echo yes || echo no)"
+fi
+
+rm -f "${PROV_DIR}/local-ran" "${PROV_DIR}/curl-ran"
+PROV_OUT=$(echo "diff content" | PATH="${PROV_DIR}/bin:${PATH}" bash "${SCRIPT}" --providers=openai,google 2>/dev/null || true)
+if [[ ! -e "${PROV_DIR}/local-ran" ]] && [[ -e "${PROV_DIR}/curl-ran" ]] && [[ -z "${PROV_OUT}" ]]; then
+  pass "--providers openai,google: the cloud providers run and the local provider does not"
+else
+  fail "--providers openai,google: stdout=${PROV_OUT} local-ran=$([[ -e "${PROV_DIR}/local-ran" ]] && echo yes || echo no) curl-ran=$([[ -e "${PROV_DIR}/curl-ran" ]] && echo yes || echo no)"
+fi
+
+PROV_ERRF=$(mktemp)
+EXIT_CODE=0
+bash "${SCRIPT}" --check --providers local 2>"${PROV_ERRF}" || EXIT_CODE=$?
+PROV_ERR=$(cat "${PROV_ERRF}")
+if [[ "${EXIT_CODE}" -eq 0 ]] && [[ "${PROV_ERR}" == "local: local model" ]]; then
+  pass "--check --providers local: reports only the local provider"
+else
+  fail "--check --providers local: exit ${EXIT_CODE}, stderr: ${PROV_ERR}"
+fi
+
+printf 'LOCAL_REVIEW_SCRIPT=%s\nLOCAL_REVIEW_VENV=%s\n' "${PROV_DIR}/review.py" "${PROV_DIR}/venv" > "${REVIEWER_ENV}"
+EXIT_CODE=0
+bash "${SCRIPT}" --providers openai,google --check 2>"${PROV_ERRF}" || EXIT_CODE=$?
+PROV_ERR=$(cat "${PROV_ERRF}")
+if [[ "${EXIT_CODE}" -eq 1 ]] && [[ "${PROV_ERR}" == *"No external reviewers configured among --providers openai,google"* ]]; then
+  pass "--check --providers openai,google: exit 1 when only the local provider is configured"
+else
+  fail "--check --providers openai,google: exit ${EXIT_CODE}, stderr: ${PROV_ERR}"
+fi
+
+: > "${REVIEWER_ENV}"
+EXIT_CODE=0
+bash "${SCRIPT}" --check --providers local 2>/dev/null || EXIT_CODE=$?
+if [[ "${EXIT_CODE}" -eq 1 ]]; then
+  pass "--check --providers local: exit 1 when the local provider is not configured"
+else
+  fail "--check --providers local unconfigured: exit ${EXIT_CODE} (should be 1)"
+fi
+
+for bad in "" "bogus" "local,,openai" "local,qwen"; do
+  EXIT_CODE=0
+  echo "diff" | bash "${SCRIPT}" --providers "${bad}" >/dev/null 2>"${PROV_ERRF}" || EXIT_CODE=$?
+  PROV_ERR=$(cat "${PROV_ERRF}")
+  if [[ "${EXIT_CODE}" -eq 2 ]] && [[ "${PROV_ERR}" == *"--providers"* ]]; then
+    pass "--providers '${bad}': exit 2 with a usage error"
+  else
+    fail "--providers '${bad}': exit ${EXIT_CODE}, stderr: ${PROV_ERR}"
+  fi
+done
+
+EXIT_CODE=0
+bash "${SCRIPT}" --check --range v1.3..HEAD 2>"${PROV_ERRF}" || EXIT_CODE=$?
+PROV_ERR=$(cat "${PROV_ERRF}")
+if [[ "${EXIT_CODE}" -eq 2 ]] && [[ "${PROV_ERR}" == *"takes no further arguments"* ]]; then
+  pass "--check with --range: exit 2"
+else
+  fail "--check with --range: exit ${EXIT_CODE}, stderr: ${PROV_ERR}"
+fi
+rm -f "${PROV_ERRF}"
+rm -rf "${PROV_DIR}"
+
+# ============================================================
+echo ""
 if [[ "${FAILS}" -eq 0 ]]; then
   echo "All ${TOTAL} checks passed."
 else
