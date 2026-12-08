@@ -44,6 +44,9 @@ set -euo pipefail
 #     LOCAL_MODEL names the model in status output only. Setting
 #     LOCAL_REVIEW_SCRIPT turns the local reviewer on; when its script or
 #     venv is missing, --check and the status line say so.
+#     The script must not send its input off the machine: /codereview runs
+#     it before the secret check. A reviewer that calls a remote service
+#     belongs behind that check, beside the cloud providers.
 #   REVIEW_TIMEOUT (default: 300, per-provider seconds)
 #
 # Output (stdout): [SEVERITY] (provider) file:line -- description

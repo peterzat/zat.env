@@ -166,7 +166,8 @@ if [[ ! -f "${REVIEWER_ENV}" ]]; then
 # --- Local ---
 # zat-localreview (https://github.com/peterzat/zat-localreview), tuned for a
 # 20 GB RTX 4000 SFF Ada: clone to ~/src/zat-localreview and run ./setup.sh.
-# Any script with the interface described in review-external.sh also works.
+# Any script with the interface described in review-external.sh also works,
+# if it keeps the diff on this machine (it runs before the secret check).
 # LOCAL_REVIEW_SCRIPT=${HOME}/src/zat-localreview/review.py
 # LOCAL_REVIEW_VENV=${HOME}/src/zat-localreview/.venv
 # LOCAL_MODEL="Gemma 4 26B-A4B (3-sample union)"
@@ -180,7 +181,8 @@ else
 # --- Local ---
 # zat-localreview (https://github.com/peterzat/zat-localreview), tuned for a
 # 20 GB RTX 4000 SFF Ada: clone to ~/src/zat-localreview and run ./setup.sh.
-# Any script with the interface described in review-external.sh also works.
+# Any script with the interface described in review-external.sh also works,
+# if it keeps the diff on this machine (it runs before the secret check).
 # LOCAL_REVIEW_SCRIPT=${HOME}/src/zat-localreview/review.py
 # LOCAL_REVIEW_VENV=${HOME}/src/zat-localreview/.venv
 # LOCAL_MODEL="Gemma 4 26B-A4B (3-sample union)"

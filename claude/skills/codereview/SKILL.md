@@ -511,9 +511,12 @@ including findings it carried forward)
 reports a secret, credential, or private key in the diff, skip the cloud
 providers: the script would send that secret to OpenAI and Google with the
 diff. Discard the local provider's output as well, findings and status lines
-alike: a local finding can quote the secret, and CODEREVIEW.md is committed. Wait for its completion as described below, then
-remove both files without reading them. Record `Skipped (secret in diff).` in
-Step 9 and say so in the report.
+alike: a local finding can quote the secret, and CODEREVIEW.md is committed. Wait for its task notification (do not poll), then
+remove both files without reading them: `rm -f <findings-file> <status-file>`.
+The rest of "Collect the local provider" below (the re-hash and the `cat`)
+does not apply on this path. Record `Skipped (secret in diff).` in
+Step 9 and say so in the report; the Output Summary prints
+`External reviewer: [local] Discarded (secret in diff).` in place of a status line.
 
 **Cloud providers.** Otherwise, if `review-external.sh` is on PATH, run it
 synchronously with the diff, in a Bash call with a 360000 ms timeout:
