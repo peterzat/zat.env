@@ -1,16 +1,46 @@
-## Review — 2026-12-01 (commit: 0cde207)
+## Review — 2026-12-08 (commit: 6789892)
 
-**Summary:** Refresh review of 0cde207 (comment and docs only: the padded promisor cases' comment in tests/test-session-start-upstream.sh and the matching tests/README.md row now say the `pcpadext` padding matches no arm and the `pcpadremote` padding matches the same remote arm, and that the repo holds nothing the other arm matches). Both statements were checked against the hook's skip (hooks/session-start-upstream.sh:86-91), `PAD` (all `x`), and `new_partial`'s `extensions.partialClone=origin`; they are accurate. No BLOCK or WARN, no new findings. The push resolves the 4001516 review's comment/README NOTE. /security scanned the 1 surface file: 0 BLOCK / 0 WARN / 0 NOTE in scope, 36 NOTEs carried. No secrets. tests/run-all.sh: 1336/1336. SECURITY.md is uncommitted and must be committed before pushing.
+**Summary:** Refresh review of df7dfc9..6789892 (local reviewer switched to zat-localreview and tagged `(local)`; `review-external.sh --providers`; /codereview starts the local provider after Step 3 and runs the cloud providers at Step 5.5; a configured local reviewer that cannot run now says why). Two WARNs fixed by /codefix in one cycle (uncommitted): the secret path's discard is now separate from the collect path, and the local-reviewer interface now requires the script to keep its input on the machine. 9 new NOTEs. /security scanned the 6 surface files: 0 BLOCK / 0 WARN, 37 NOTEs after its post-fix re-check. No secrets. tests/run-all.sh: 1366/1366 before and after. The /codefix edits, SECURITY.md, and CODEREVIEW.md are uncommitted and must be committed before pushing.
 
 **External reviewers:**
-None configured.
+[local] gemma4-union3 (off) -- 7 chunks, 1937 tokens out, 71.6s -- local inference -- $0.00 (13 findings, 0 kept after Step 6)
+OpenAI, Google: none configured.
 
 **Built-in review:**
-`/code-review high`: 0 findings, 0 kept after Step 6.
+`/code-review high`: 6 findings, 6 kept after Step 6 (1 WARN, 5 NOTE).
 
 ### Findings
 
-No new issues found.
+[NOTE] claude/skills/codereview/SKILL.md:493-494, 539-542 — (also claude-code) The new local-provider working-tree reading has the same gap as Step 5.6's: `git status --porcelain` plus the unstaged `git diff` does not change when an already-staged file is edited and staged again, so local findings on the older content would be accepted as current. Same gap as the carried Step 5.6 NOTE, deferred to BACKLOG.md (builtin-review-tree-fingerprint). Confidence: high on the mechanism, low on likelihood (needs a re-staged edit during the review).
+  Suggested fix: Optional. Fix both readings together under the BACKLOG entry, for example by hashing `git diff "$(codereview-marker base)"`.
+
+[NOTE] claude/skills/codereview/SKILL.md:509-519, 651-656 — (security) Nothing keeps a secret's value out of CODEREVIEW.md. Step 6's format asks for the "specific code or pattern observed", the cloud and built-in findings keep their own wording, and the new discard covers only the local output and only when Step 4 or /security found the secret. A quoted credential committed in CODEREVIEW.md stays in history after /codefix removes it from the code. Also, the local output is read after the cloud call, so a secret only the local reviewer reports cannot stop that call. Confidence: medium.
+  Suggested fix: Optional. Apply /security's "never reproduce the value" rule to every finding; treat a credential any reviewer reports as tripping the check; collect the local output before the cloud call.
+
+[NOTE] bin/review-external.sh:549 — (claude-code) The cannot-run status line names absolute paths (`${LOCAL_REVIEW_SCRIPT}`, `${REVIEWER_ENV}`), and Step 9 copies status lines into CODEREVIEW.md, which downstream repos commit, so a moved clone puts `/home/<user>/...` in a public repo's history. Confidence: high on the mechanism, low on impact.
+  Suggested fix: Optional. Print the paths with `${HOME}` replaced by `~`.
+
+[NOTE] zat.env-install.sh:178 — (claude-code, also inline) The append guard matches any `LOCAL_REVIEW_SCRIPT`, including the old commented Qwen block, so an existing reviewer `.env` keeps the qwen-2.5-localreview template while README points at zat-localreview. A user still running the Qwen script now gets two status lines, its own `[qwen]` line and call_local's `[local]` fallback, because suppression looks for `[local]` only. Confidence: high on the mechanism, low on impact (comment text and one extra status line).
+  Suggested fix: Optional. Mention the switch in README, or match the old block and append the new template.
+
+[NOTE] bin/review-external.sh:136-137 — (claude-code) The leading-dash `--range` rejection still prints the old usage string without `--providers`; every other error now goes through `usage_error`. Confidence: high, cosmetic.
+  Suggested fix: Optional. Call `usage_error` there, keeping the "must not begin with '-'" text lint pins.
+
+[NOTE] tests/lint-skills.sh:1313 — (also claude-code) The check that every Step 5.5 call names its providers matches only `| review-external.sh` followed by ` 2>` or end of line. A bare call written `| review-external.sh > out 2> err`, or one that passes `--range` but no `--providers`, passes lint and would run the local provider twice. Confidence: high on the gap, low on likelihood.
+  Suggested fix: Optional. Fail on any Step 5.5 line containing `review-external.sh` that has neither `--check` nor `--providers`.
+
+[NOTE] bin/review-external.sh:106-113 — A repeated `--providers` silently replaces the earlier list (`--providers local --providers openai` runs OpenAI). Only the skill composes these calls, with fixed strings. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Reject a second `--providers`, as `--range` already does.
+
+[NOTE] README.md:362-364 — The full-review pipeline list still has the external reviewers all run at step 6. The local reviewer now starts at step 4, beside the built-in review, and only the cloud reviewers run at step 6. The External reviewers paragraph (line 375) is correct. Confidence: high, docs only.
+  Suggested fix: Optional. Add the local reviewer's start to step 4 and say step 6 collects it.
+
+[NOTE] tests/README.md:62-75 — The `test-review-external.sh` table has no rows for the cases this push adds: a configured local reviewer that cannot run (missing script, unset venv, venv without python, and the `--check` report), the local status-line suppression and fallback, and `--providers` selection, `--check` filtering, and usage errors. Confidence: high, docs only.
+  Suggested fix: Optional. Add rows for the local provider and `--providers`.
+
+Local reviewer findings not kept (13, all `(local)`): each was checked against the code and none holds. `set_providers` parses lists correctly (exercised above with trailing and doubled commas); `--providers` narrowing the configured set is its purpose; `local_problem` prints one line; the `mktemp` paths are printed for the model to substitute, which is how Step 5.6 works too; the hash exclusions are intended; `codereview-marker` is a documented dependency; the lint word-splitting and arithmetic read `grep -oE '[0-9]+ ms'` output only; and exact-string lint pins are deliberate.
+
+Carried forward from the 2026-12-01 review of 0cde207 and earlier, still present, not re-checked this run except where noted. Line numbers in files this push changes (bin/review-external.sh, claude/skills/codereview/SKILL.md, tests/lint-skills.sh, tests/test-review-external.sh, zat.env-install.sh) may have shifted; zat.env-install.sh lines after 166 moved down by 6.
 
 Carried forward from the 2026-12-01 review of 4001516, still present. The test-file line numbers are updated for this push's two added comment lines; the findings were not otherwise re-checked:
 
@@ -157,7 +187,7 @@ The blocks below are carried verbatim from the 721b632 review, headings included
 
 Carried forward from the 2026-11-07 review of 1d1b5da, still present, not re-checked this run:
 
-[NOTE] claude/skills/codereview/SKILL.md:115-126, 148, 175 — (security, also claude-code) External-Only Mode pastes the range into shell commands: double-quoted in E.2, bare in E.3 and E.4. Git accepts `$(...)`, backticks, `;`, and `|` in branch names, so a branch someone else named can run a command. /security, on git 2.34.1 in a scratch repo: a branch `x$(touch${IFS}E2RAN)` ran `touch` inside E.2's quotes, and a branch `x;touch` passed E.2 (it resolves) and then split E.3's command at the `;`. The built-in found the benign form: a ref with spaces such as `HEAD@{2 days ago}` passes E.2's quoted check, then E.3's bare expansion splits it into three words, git fails, and the skill reports "Empty diff" for a range that has changes. Predates b8746a8. Needs external reviewers configured (E.1 stops the mode on this host). Confidence: high on the mechanism, low on likelihood.
+[NOTE] claude/skills/codereview/SKILL.md:115-126, 148, 175 — (security, also claude-code) External-Only Mode pastes the range into shell commands: double-quoted in E.2, bare in E.3 and E.4. Git accepts `$(...)`, backticks, `;`, and `|` in branch names, so a branch someone else named can run a command. /security, on git 2.34.1 in a scratch repo: a branch `x$(touch${IFS}E2RAN)` ran `touch` inside E.2's quotes, and a branch `x;touch` passed E.2 (it resolves) and then split E.3's command at the `;`. The built-in found the benign form: a ref with spaces such as `HEAD@{2 days ago}` passes E.2's quoted check, then E.3's bare expansion splits it into three words, git fails, and the skill reports "Empty diff" for a range that has changes. Predates b8746a8. Needs external reviewers configured; reachable on this host since the local reviewer was configured (/security, 6789892). Confidence: high on the mechanism, low on likelihood.
   Suggested fix: In E.2, refuse an argument with characters outside letters, digits, and `._/~^@{}+-` (plus space for reflog dates) before running anything, then single-quote the placeholders in E.2, E.3, E.4, and `--range`, and pin both in lint.
 
 [NOTE] claude/skills/codereview/SKILL.md:158-161, tests/lint-skills.sh:1376-1380 — E.3's scope summary ("N file(s) changed (+M / -K lines)") names no command, so the model improvises one, most likely `git diff --shortstat <range>` without `--end-of-options`. Lint's ban on a bare range matches only the literal `git diff <range>`: a `git diff --shortstat <range>` line added to the mode passes all three new checks (checked in memory). E.2 runs first and refuses a dash value, so this matters only when E.2 is skipped. Confidence: high on the gap, low on impact.
@@ -451,7 +481,8 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 
 ### Fixes Applied
 
-None.
+- [WARN] claude/skills/codereview/SKILL.md:509-519 — (also claude-code) The Secret check now says to wait for the task notification and run `rm -f <findings-file> <status-file>` unread, that the rest of "Collect the local provider" (the re-hash and the `cat`) does not apply on that path, and that the Output Summary prints `External reviewer: [local] Discarded (secret in diff).` The lint-pinned phrases are unchanged.
+- [WARN] bin/review-external.sh:47-49, zat.env-install.sh:169-170, 184-185 — (security) The local-reviewer interface comment now says the script must not send its input off the machine, because /codereview runs it before the secret check, and both installer template copies say a substitute script works only if it keeps the diff on this machine.
 
 ### Accepted Risks
 
@@ -468,6 +499,6 @@ None.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-01, commit 4001516): Refresh review of 4001516 (session-start test hardening: cleared global-config variables, split padded promisor cases, a gc check on the lazy fetch, and a wider lint no-pipe-to-grep check); 0 BLOCK, 0 WARN, 131 NOTEs. This push resolves its comment/README NOTE about the padded cases.*
+*Prior review (2026-12-01, commit 0cde207): Refresh review of 0cde207 (comment and docs only, padded promisor cases in tests/test-session-start-upstream.sh and tests/README.md); 0 BLOCK, 0 WARN, 130 NOTEs, all carried forward above.*
 
-<!-- REVIEW_META: {"date":"2026-12-01","commit":"0cde207","reviewed_up_to":"0cde207255b5bb50b4b44fd52eea3034732f793a","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":130} -->
+<!-- REVIEW_META: {"date":"2026-12-08","commit":"6789892","reviewed_up_to":"6789892d93a3ab99eb4e566c020c1112848ceb7a","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":139} -->
