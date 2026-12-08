@@ -816,6 +816,16 @@ Fixes Applied (this run):
   [SEVERITY] file:line — one-line description of the change
 ```
 
+If a configured external reviewer did not deliver a full review (a status line
+says it was skipped, could not run, timed out, failed, or returned partial
+results, or its output was discarded), print its status line next, one per
+provider, so a reviewer that stopped working shows up here and not only in
+CODEREVIEW.md:
+
+```
+External reviewer: [local] Cannot run: venv python not found at ..., skipping.
+```
+
 Then end with a summary table:
 
 | Severity | Found | Auto-fixed |

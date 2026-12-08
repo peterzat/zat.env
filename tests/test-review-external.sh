@@ -162,10 +162,18 @@ if [[ -z "${STDOUT}" ]]; then
 else
   fail "local missing script: unexpected stdout: ${STDOUT}"
 fi
-if [[ -z "${STDERR}" ]]; then
-  pass "local missing script: no stderr"
+if [[ "${STDERR}" == *"[local] Cannot run: review script not found at ${TEST_DIR}/nonexistent-review-script.py"* ]] \
+   && [[ "${STDERR}" == *"comment out LOCAL_REVIEW_SCRIPT in ${REVIEWER_ENV}"* ]]; then
+  pass "local missing script: says why it cannot run, and how to turn it off"
 else
-  fail "local missing script: unexpected stderr: ${STDERR}"
+  fail "local missing script: no cannot-run status line: ${STDERR}"
+fi
+CHECK_ERR=$(bash "${SCRIPT}" --check --providers local 2>&1 >/dev/null)
+CHECK_RC=$?
+if [[ "${CHECK_RC}" -eq 0 ]] && [[ "${CHECK_ERR}" == *"local: "*"(cannot run: review script not found at "* ]]; then
+  pass "local missing script: --check reports it configured but unable to run"
+else
+  fail "local missing script: --check rc=${CHECK_RC}: ${CHECK_ERR}"
 fi
 
 # ============================================================
@@ -205,8 +213,10 @@ echo ""
 echo "==> Local provider: only script set (missing venv)"
 # ============================================================
 
+ONLY_SCRIPT="${TEST_DIR}/only-script-review.py"
+: > "${ONLY_SCRIPT}"
 cat > "${REVIEWER_ENV}" <<EOF
-LOCAL_REVIEW_SCRIPT=${TEST_DIR}/nonexistent-review-script.py
+LOCAL_REVIEW_SCRIPT=${ONLY_SCRIPT}
 EOF
 
 STDERR_FILE=$(mktemp)
@@ -225,10 +235,37 @@ if [[ -z "${STDOUT}" ]]; then
 else
   fail "local missing venv var: unexpected stdout: ${STDOUT}"
 fi
-if [[ -z "${STDERR}" ]]; then
-  pass "local missing venv var: no stderr"
+if [[ "${STDERR}" == *"[local] Cannot run: LOCAL_REVIEW_VENV is not set"* ]]; then
+  pass "local missing venv var: says LOCAL_REVIEW_VENV is not set"
 else
-  fail "local missing venv var: unexpected stderr: ${STDERR}"
+  fail "local missing venv var: no cannot-run status line: ${STDERR}"
+fi
+
+# ============================================================
+echo ""
+echo "==> Local provider: venv set but has no python"
+# ============================================================
+
+cat > "${REVIEWER_ENV}" <<EOF
+LOCAL_REVIEW_SCRIPT=${ONLY_SCRIPT}
+LOCAL_REVIEW_VENV=${TEST_DIR}/empty-venv
+EOF
+
+STDERR_FILE=$(mktemp)
+STDOUT=$(echo "diff content" | bash "${SCRIPT}" 2>"${STDERR_FILE}")
+EXIT_CODE=$?
+STDERR=$(cat "${STDERR_FILE}")
+rm -f "${STDERR_FILE}"
+
+if [[ "${EXIT_CODE}" -eq 0 ]] && [[ -z "${STDOUT}" ]]; then
+  pass "local venv without python: exit 0, no stdout"
+else
+  fail "local venv without python: exit ${EXIT_CODE}, stdout: ${STDOUT}"
+fi
+if [[ "${STDERR}" == *"[local] Cannot run: venv python not found at ${TEST_DIR}/empty-venv/bin/python3"* ]]; then
+  pass "local venv without python: names the missing interpreter"
+else
+  fail "local venv without python: no cannot-run status line: ${STDERR}"
 fi
 
 # ============================================================

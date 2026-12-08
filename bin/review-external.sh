@@ -41,7 +41,9 @@ set -euo pipefail
 #     (FILEs: the review instructions below; the commit list plus the diff).
 #     stdout: findings as "[SEVERITY] file:line -- description", or
 #     "No issues found."; stderr: status lines, prefixed "[local]".
-#     LOCAL_MODEL names the model in status output only.
+#     LOCAL_MODEL names the model in status output only. Setting
+#     LOCAL_REVIEW_SCRIPT turns the local reviewer on; when its script or
+#     venv is missing, --check and the status line say so.
 #   REVIEW_TIMEOUT (default: 300, per-provider seconds)
 #
 # Output (stdout): [SEVERITY] (provider) file:line -- description
@@ -157,9 +159,20 @@ HAS_GOOGLE=false
 HAS_LOCAL=false
 [[ -n "${OPENAI_API_KEY:-}" ]] && HAS_OPENAI=true
 [[ -n "${GEMINI_API_KEY:-}" ]] && HAS_GOOGLE=true
-if [[ -n "${LOCAL_REVIEW_SCRIPT:-}" ]] && [[ -n "${LOCAL_REVIEW_VENV:-}" ]] && [[ -f "${LOCAL_REVIEW_SCRIPT:-}" ]]; then
-  HAS_LOCAL=true
-fi
+# A set LOCAL_REVIEW_SCRIPT means the local reviewer is configured. One that
+# cannot run says why (local_problem), in --check and in its status line,
+# rather than reading as "not configured": a moved clone or a missing venv
+# would otherwise drop the local findings from every review without a word.
+[[ -n "${LOCAL_REVIEW_SCRIPT:-}" ]] && HAS_LOCAL=true
+local_problem() {
+  if [[ ! -f "${LOCAL_REVIEW_SCRIPT}" ]]; then
+    echo "review script not found at ${LOCAL_REVIEW_SCRIPT}"
+  elif [[ -z "${LOCAL_REVIEW_VENV:-}" ]]; then
+    echo "LOCAL_REVIEW_VENV is not set"
+  elif [[ ! -x "${LOCAL_REVIEW_VENV}/bin/python3" ]]; then
+    echo "venv python not found at ${LOCAL_REVIEW_VENV}/bin/python3"
+  fi
+}
 if [[ -n "${PROVIDERS}" ]]; then
   [[ ",${PROVIDERS}," == *",openai,"* ]] || HAS_OPENAI=false
   [[ ",${PROVIDERS}," == *",google,"* ]] || HAS_GOOGLE=false
@@ -203,7 +216,8 @@ if ${CHECK_ONLY}; then
     any_configured=true
   fi
   if ${HAS_LOCAL}; then
-    echo "local: ${LOCAL_MODEL:-local model}" >&2
+    problem=$(local_problem)
+    echo "local: ${LOCAL_MODEL:-local model}${problem:+ (cannot run: ${problem})}" >&2
     any_configured=true
   fi
   if ! ${any_configured}; then
@@ -526,13 +540,15 @@ call_google() {
 # --- Provider: Local ---
 
 call_local() {
+  local problem
+  problem=$(local_problem)
+  if [[ -n "${problem}" ]]; then
+    echo "[local] Cannot run: ${problem}, skipping. Fix it, or comment out LOCAL_REVIEW_SCRIPT in ${REVIEWER_ENV} to turn the local reviewer off." >&2
+    return 0
+  fi
   local script="${LOCAL_REVIEW_SCRIPT}"
   local venv="${LOCAL_REVIEW_VENV}"
   local python="${venv}/bin/python3"
-  if [[ ! -x "${python}" ]]; then
-    echo "[local] venv python not found at ${python}, skipping" >&2
-    return 0
-  fi
 
   local stderr_file
   stderr_file=$(mktemp)

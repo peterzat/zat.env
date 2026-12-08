@@ -1329,6 +1329,13 @@ else
 fi
 has "${SKILLS}/codereview/SKILL.md" '\[local\] Discarded \(tree' \
   "codereview: local output from a changed tree is discarded and recorded"
+OUTSUM=$(sed -n '/^## Output Summary/,$p' "${SKILLS}/codereview/SKILL.md")
+if printf '%s\n' "${OUTSUM}" | grep -q "configured external reviewer did not deliver a full review" \
+  && printf '%s\n' "${OUTSUM}" | grep -q "^External reviewer: \[local\]"; then
+  pass "codereview: Output Summary names an external reviewer that did not deliver a full review"
+else
+  fail "codereview: Output Summary names an external reviewer that did not deliver a full review"
+fi
 
 # API keys reach curl on stdin (-H @-), never as an argument:
 # /proc/<pid>/cmdline is readable by every local account on a host without
@@ -1517,8 +1524,12 @@ has "${SCRIPT}" "REVIEW_TIMEOUT" \
   "script: configurable per-provider timeout"
 has "${SCRIPT}" 'max-time.*TIMEOUT' \
   "script: timeout applied to curl calls"
-has "${SCRIPT}" 'LOCAL_REVIEW_SCRIPT.*LOCAL_REVIEW_VENV.*-f' \
-  "script: local provider gates on vars and file existence"
+has "${SCRIPT}" '^\[\[ -n "\$\{LOCAL_REVIEW_SCRIPT:-\}" \]\] && HAS_LOCAL=true' \
+  "script: a set LOCAL_REVIEW_SCRIPT turns the local provider on"
+has "${SCRIPT}" '\[local\] Cannot run: \$\{problem\}' \
+  "script: a configured local provider that cannot run says why"
+has "${SCRIPT}" 'cannot run: \$\{problem\}' \
+  "script: --check reports a configured local provider that cannot run"
 has "${SCRIPT}" "GEMINI_EFFORT.*not a valid" \
   "script: validates GEMINI_EFFORT (thinking level or numeric budget)"
 has "${SCRIPT}" 'BLOCK.WARN.NOTE' \
