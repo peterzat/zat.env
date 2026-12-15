@@ -2,9 +2,8 @@
 set -euo pipefail
 
 # Tests for bin/review-external.sh guard logic and output contract.
-# Most tests make no API calls: they cover behavior when unconfigured, given
-# empty input, or run against a fake curl. The invalid-key tests do call the
-# real APIs with invalid keys and expect a fail-open error.
+# No test reaches a real provider: they cover behavior when unconfigured, given
+# empty input, or run against a fake curl.
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${REPO_DIR}/bin/review-external.sh"
@@ -24,6 +23,20 @@ trap cleanup EXIT
 
 # Unset any API keys that might be in the shell environment.
 unset OPENAI_API_KEY GEMINI_API_KEY 2>/dev/null || true
+
+# No request may leave the machine: its body carries the unpushed commit
+# subjects of whatever repo the suite is started in, which may be private. This
+# curl comes before the real one for the whole suite and rejects every key, as
+# the providers do. Sections that need other answers put their own ahead of it.
+NO_NET_BIN="${TEST_DIR}/no-net-bin"
+mkdir "${NO_NET_BIN}"
+cat > "${NO_NET_BIN}/curl" <<'CURLEOF'
+#!/usr/bin/env bash
+cat >/dev/null  # the key header arrives on stdin
+printf '%s\n401' '{"error":{"message":"API key not valid"}}'
+CURLEOF
+chmod +x "${NO_NET_BIN}/curl"
+export PATH="${NO_NET_BIN}:${PATH}"
 
 # ============================================================
 echo "==> Empty stdin: exits 0, no output"
@@ -130,7 +143,7 @@ if [[ -z "${STDOUT}" ]]; then
 else
   fail "invalid key: unexpected stdout: ${STDOUT}"
 fi
-if [[ "${STDERR}" == *"[openai]"* ]]; then
+if [[ "${STDERR}" == *"[openai]"*"API key not valid"* ]]; then
   pass "invalid key: error logged to stderr with provider tag"
 else
   fail "invalid key: no provider-tagged error on stderr: ${STDERR}"

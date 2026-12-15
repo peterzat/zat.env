@@ -2281,6 +2281,24 @@ else
   fail "found the suites that create repos (none matched; the two checks above did not run)"
 fi
 
+# --- No test reaches a real provider ---
+# review-external.sh puts the unpushed commit subjects of the repo it runs in
+# into each request, and run-all.sh runs its suite after most edits here. The
+# invalid-key tests used to send those subjects to OpenAI and Google whether or
+# not either was configured.
+
+echo ""
+echo "==> No test reaches a real provider"
+
+EXT_SUITE="${REPO_DIR}/tests/test-review-external.sh"
+fake_line=$(grep -m1 -nxF 'export PATH="${NO_NET_BIN}:${PATH}"' "${EXT_SUITE}" | cut -d: -f1) || true
+first_run=$(grep -m1 -nF 'bash "${SCRIPT}"' "${EXT_SUITE}" | cut -d: -f1) || true
+if [[ -n "${fake_line}" && -n "${first_run}" ]] && (( fake_line < first_run )); then
+  pass "test-review-external.sh: a fake curl is first on PATH before the script first runs"
+else
+  fail "test-review-external.sh: a fake curl is first on PATH before the script first runs"
+fi
+
 # --- Skill frontmatter parses ---
 # Claude Code drops a SKILL.md's whole frontmatter when its YAML does not parse
 # (debug log: "failed to parse and was ignored"); the skill then runs inline with

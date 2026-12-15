@@ -52,6 +52,7 @@ Checks by category:
 | Shellcheck | Static analysis of every shell script in the repo |
 | Text matching in the test suites | A pipe into `grep -q`, which fails at random under `pipefail`; `text_match` finding early, last, and absent lines in text larger than a pipe buffer, and failing on an invalid pattern; a suite's copy of it drifting |
 | Test repository isolation | A suite that creates a repo without clearing git's own variables first, or without stopping when `mktemp -d` fails; either lets its commits and pushes reach the real repository |
+| No test reaches a real provider | `test-review-external.sh` running the script before its fake curl is first on PATH |
 
 Target files are checked for existence before grepping. A missing file (renamed skill, path typo) fails loudly rather than silently passing or failing.
 
@@ -75,7 +76,7 @@ Checks covering guard logic and output contract for `bin/review-external.sh`:
 | Shellcheck | Static analysis of the script |
 | Stdin interface | Script must not require positional arguments |
 
-Tests use a temp directory (via CLAUDE_REVIEWER_ENV) and never touch the real config file.
+Tests use a temp directory (via CLAUDE_REVIEWER_ENV) and never touch the real config file. A fake curl is first on PATH for the whole suite, so no test reaches a real provider.
 
 ## Automated: `test-allow-venv-hook.sh`
 
