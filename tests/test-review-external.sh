@@ -37,6 +37,9 @@ printf '%s\n401' '{"error":{"message":"API key not valid"}}'
 CURLEOF
 chmod +x "${NO_NET_BIN}/curl"
 export PATH="${NO_NET_BIN}:${PATH}"
+# Bash passes over a file it may not execute, so on a noexec temp directory the
+# real curl would still run. Stop before any request rather than send one.
+[[ "$(command -v curl)" -ef "${NO_NET_BIN}/curl" ]] || { echo "The fake curl does not run from ${TEST_DIR} (noexec?); set TMPDIR to a directory that allows execution" >&2; exit 1; }
 
 # ============================================================
 echo "==> Empty stdin: exits 0, no output"

@@ -2307,6 +2307,13 @@ if [[ -n "${fake_line}" && -n "${first_run}" ]] && (( fake_line < first_run )); 
 else
   fail "test-review-external.sh: a fake curl is first on PATH before the script first runs"
 fi
+guard_line=$(grep -m1 -nE '^\[\[ "\$\(command -v curl\)" -ef "\$\{NO_NET_BIN\}/curl" \]\] \|\| \{ .*exit 1; \}$' "${EXT_SUITE}" | cut -d: -f1) || true
+if [[ -n "${fake_line}" && -n "${guard_line}" && -n "${first_run}" ]] \
+  && (( fake_line < guard_line && guard_line < first_run )); then
+  pass "test-review-external.sh: stops before the script first runs when the fake curl cannot run"
+else
+  fail "test-review-external.sh: stops before the script first runs when the fake curl cannot run"
+fi
 
 # --- Skill frontmatter parses ---
 # Claude Code drops a SKILL.md's whole frontmatter when its YAML does not parse
