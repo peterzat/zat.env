@@ -1,15 +1,38 @@
-## Review — 2026-12-08 (commit: 6789892)
+## Review — 2026-12-15 (commit: 974900b)
 
-**Summary:** Refresh review of df7dfc9..6789892 (local reviewer switched to zat-localreview and tagged `(local)`; `review-external.sh --providers`; /codereview starts the local provider after Step 3 and runs the cloud providers at Step 5.5; a configured local reviewer that cannot run now says why). Two WARNs fixed by /codefix in one cycle (uncommitted): the secret path's discard is now separate from the collect path, and the local-reviewer interface now requires the script to keep its input on the machine. 9 new NOTEs. /security scanned the 6 surface files: 0 BLOCK / 0 WARN, 37 NOTEs after its post-fix re-check. No secrets. tests/run-all.sh: 1366/1366 before and after. The /codefix edits, SECURITY.md, and CODEREVIEW.md are uncommitted and must be committed before pushing.
+**Summary:** Refresh review of 4415f5c and 974900b (a doc statement the change makes false is a WARN; README pipeline list corrected). 4 WARNs: 3 fixed by /codefix in one cycle, 1 older WARN (random lint failures) open and held for a user decision. /security: 0 BLOCK / 0 WARN / 41 NOTE after its post-fix re-check, no secrets. tests/run-all.sh: 1373/1373 before, 1375/1375 after (two checks added). The fixes, SECURITY.md, and CODEREVIEW.md are uncommitted and must be committed before pushing.
 
 **External reviewers:**
-[local] gemma4-union3 (off) -- 7 chunks, 1937 tokens out, 71.6s -- local inference -- $0.00 (13 findings, 0 kept after Step 6)
+[local] gemma4-union3 (off) -- 5 chunks, 318 tokens out, 5.1s -- local inference -- $0.00 (1 finding, 0 kept after Step 6)
 OpenAI, Google: none configured.
 
 **Built-in review:**
-`/code-review high`: 6 findings, 6 kept after Step 6 (1 WARN, 5 NOTE).
+`/code-review high`: 7 findings, 7 kept after Step 6 (4 WARN, 3 NOTE).
 
 ### Findings
+
+[WARN] tests/lint-skills.sh:42 and about 40 more lines — (claude-code) Requires a user decision; not for /codefix. The lint suite fails at random on an unchanged tree. `text_has` and the inline checks pipe a section into `grep -q` under `set -o pipefail`; grep stops at its first match, the writer is killed, and the pipeline reports failure although the text matched. Predates this push. The seven checks this push adds are not exposed: six match text folded to one line, which grep reads whole, and the seventh reads the file directly.
+  Evidence: 80 runs at HEAD, 16 at a time, gave 4 spurious failures in 3 checks (External-Only `--check`, /spec Step 4 `adopt:`, /tester D.5.5 heading); the built-in saw 13 in 80, and 1 in an ordinary run. A spurious failure after a fix cycle reads as a test regression and blocks the marker. In the checks that fail on a match (a forbidden pattern), the same race hides the pattern and prints ok: /security measured three of them (lines 1485, 426, 1494) wrongly passing 65, 73, and 532 times in 6,400 runs each with 16 loops at a time, and never in 4,000 runs alone.
+  Suggested fix: The choice is how to replace the pipes, across more lines than /codefix's 20-line cap. Matching in bash (`[[ =~ ]]`) needs no reader but changes pattern handling; `grep -q ... <<< "$text"` is mechanical, but CLAUDE.md records a here-string hang on Git Bash for inputs of 65,536 to about 65,663 bytes. `grep -q ... < <(printf ...)` misread none of 6,400 runs in /security's test and changes no pattern; it was not tried on Git Bash. Redirecting grep to /dev/null instead of `-q` is not a fix with GNU grep, which also stops early when its output is /dev/null.
+
+[NOTE] claude/skills/codereview/SKILL.md:586-598 — (security) Requires a user decision. Step 5.6 starts `claude -p` in the checkout under review, and print mode loads that checkout's .claude/settings.json and .mcp.json without a trust dialog, so a hook or MCP server a hostile branch adds runs as the user. /security reproduced it in a scratch repo with Claude Code 2.1.345; `--setting-sources user` stopped both. Step 3 already runs the branch's tests, so this matters most in a project without any. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Add `--setting-sources user`, which also drops project settings the child may use, or skip the built-in review when the diff touches .claude/ or .mcp.json.
+
+[NOTE] claude/skills/codereview/SKILL.md:711-719, README.md:366 — (security, also claude-code) Requires a user decision. Both places say no /codefix change reaches the push without a security pass, but `codereview-marker surface` drops plain markdown, so a fix to README.md or docs/ gets none. The gap predates this push; the new doc rule makes such fixes routine. The Step 7 re-review still reads the edited doc. Confidence: high on the gap, low on impact.
+  Suggested fix: Pass every file /codefix changed to the re-check, or state the plain-markdown exception in both places.
+
+[NOTE] claude/skills/codereview/SKILL.md:417-418 — (claude-code) Requires a user decision. A docs-only push gets no search for statements it makes false in other docs, and no fix loop. Extending the search to light review would close this at the cost of a slower light tier.
+  Suggested fix: Optional. Add the doc search to the light review's dimensions.
+
+[NOTE] bin/review-external.sh:284-287 — (claude-code) The external reviewers' prompt keeps the older WARN definition, without a doc statement the change makes false. /codereview reclassifies their findings, but `/codereview external` does not. Confidence: high on the fact, low on impact.
+  Suggested fix: Optional. Add "doc statements this change makes false" to the prompt's WARN line.
+
+[NOTE] claude/skills/codefix/SKILL.md:73-76 — (security) The suggested `python3 -m py_compile` check looks for modules in the current directory first, so a `py_compile.py` or `enum.py` in the root of a branch under review runs as the user. /security confirmed it in a scratch directory. Predates this push. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Optional. Suggest `python3 -I -m py_compile`.
+
+Local reviewer finding not kept: `(local)` README.md:521 asks for a false doc statement to be a BLOCK. WARN is the severity this change chose.
+
+Carried forward from the 2026-12-08 review of 6789892 and earlier, still present, not re-checked this run except by /security, which re-checked its 11 NOTEs in the five files it scanned. It found the External-Only Mode range NOTE broader than recorded: with no range argument, `/codereview external` can also run shell syntax in the checked-out branch's name, because E.2 validates only refs the argument names. Line numbers in claude/skills/codereview/SKILL.md after 399 moved down by 8 or 9, and in tests/lint-skills.sh after 1094 by 19.
 
 [NOTE] claude/skills/codereview/SKILL.md:493-494, 539-542 — (also claude-code) The new local-provider working-tree reading has the same gap as Step 5.6's: `git status --porcelain` plus the unstaged `git diff` does not change when an already-staged file is edited and staged again, so local findings on the older content would be accepted as current. Same gap as the carried Step 5.6 NOTE, deferred to BACKLOG.md (builtin-review-tree-fingerprint). Confidence: high on the mechanism, low on likelihood (needs a re-staged edit during the review).
   Suggested fix: Optional. Fix both readings together under the BACKLOG entry, for example by hashing `git diff "$(codereview-marker base)"`.
@@ -32,15 +55,8 @@ OpenAI, Google: none configured.
 [NOTE] bin/review-external.sh:106-113 — A repeated `--providers` silently replaces the earlier list (`--providers local --providers openai` runs OpenAI). Only the skill composes these calls, with fixed strings. Confidence: high on the fact, low on impact.
   Suggested fix: Optional. Reject a second `--providers`, as `--range` already does.
 
-[NOTE] README.md:362-364 — The full-review pipeline list still has the external reviewers all run at step 6. The local reviewer now starts at step 4, beside the built-in review, and only the cloud reviewers run at step 6. The External reviewers paragraph (line 375) is correct. Confidence: high, docs only.
-  Suggested fix: Optional. Add the local reviewer's start to step 4 and say step 6 collects it.
-
 [NOTE] tests/README.md:62-75 — The `test-review-external.sh` table has no rows for the cases this push adds: a configured local reviewer that cannot run (missing script, unset venv, venv without python, and the `--check` report), the local status-line suppression and fallback, and `--providers` selection, `--check` filtering, and usage errors. Confidence: high, docs only.
   Suggested fix: Optional. Add rows for the local provider and `--providers`.
-
-Local reviewer findings not kept (13, all `(local)`): each was checked against the code and none holds. `set_providers` parses lists correctly (exercised above with trailing and doubled commas); `--providers` narrowing the configured set is its purpose; `local_problem` prints one line; the `mktemp` paths are printed for the model to substitute, which is how Step 5.6 works too; the hash exclusions are intended; `codereview-marker` is a documented dependency; the lint word-splitting and arithmetic read `grep -oE '[0-9]+ ms'` output only; and exact-string lint pins are deliberate.
-
-Carried forward from the 2026-12-01 review of 0cde207 and earlier, still present, not re-checked this run except where noted. Line numbers in files this push changes (bin/review-external.sh, claude/skills/codereview/SKILL.md, tests/lint-skills.sh, tests/test-review-external.sh, zat.env-install.sh) may have shifted; zat.env-install.sh lines after 166 moved down by 6.
 
 Carried forward from the 2026-12-01 review of 4001516, still present. The test-file line numbers are updated for this push's two added comment lines; the findings were not otherwise re-checked:
 
@@ -467,7 +483,7 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 [NOTE] (carried forward) claude/skills/codereview/SKILL.md:511 — The built-in resolves its own scope; on a first push it reviews only the last commit while the gate covers the whole tree (claude-code)
   Suggested fix: Have the Step 9 "Built-in review" line note the range the built-in reported when it differs from the gate's base.
 
-[NOTE] (carried forward) claude/skills/codereview/SKILL.md — The skill is 742 lines against the CLAUDE.md guideline of about 500. Deferred to BACKLOG.md (skill-size-references-split) (claude-code)
+[NOTE] (carried forward) claude/skills/codereview/SKILL.md — The skill is 851 lines (742 when first reported) against the CLAUDE.md guideline of about 500. Deferred to BACKLOG.md (skill-size-references-split) (claude-code)
   Suggested fix: Move Step 5.6's mechanics or other long sections to claude/skills/codereview/references/ (and add references/*.md to the security surface first).
 
 [NOTE] (carried forward, security) hooks/allow-venv-source.sh:12 — The auto-mode guard matches only the exact string "auto"; a missing, null, or differently spelled `permission_mode` falls through to `allow`
@@ -481,8 +497,9 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 
 ### Fixes Applied
 
-- [WARN] claude/skills/codereview/SKILL.md:509-519 — (also claude-code) The Secret check now says to wait for the task notification and run `rm -f <findings-file> <status-file>` unread, that the rest of "Collect the local provider" (the re-hash and the `cat`) does not apply on that path, and that the Output Summary prints `External reviewer: [local] Discarded (secret in diff).` The lint-pinned phrases are unchanged.
-- [WARN] bin/review-external.sh:47-49, zat.env-install.sh:169-170, 184-185 — (security) The local-reviewer interface comment now says the script must not send its input off the machine, because /codereview runs it before the secret check, and both installer template copies say a substitute script works only if it keeps the diff on this machine.
+- [WARN] README.md:381 — (also claude-code) The sequencing paragraph now says the local reviewer starts in the background beside the built-in review and the cloud reviewers run in parallel with each other after /security.
+- [WARN] README.md:373 — (also claude-code) The paragraph now covers "a full or refresh review" and says a light review runs neither the doc search nor the fix loop.
+- [WARN] claude/skills/codereview/SKILL.md:400-402, claude/skills/codefix/SKILL.md:82 — (also claude-code) Step 4's doc search leaves out BACKLOG.md, /codefix's do-not-modify list names it, and tests/lint-skills.sh pins both.
 
 ### Accepted Risks
 
@@ -499,6 +516,6 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-01, commit 0cde207): Refresh review of 0cde207 (comment and docs only, padded promisor cases in tests/test-session-start-upstream.sh and tests/README.md); 0 BLOCK, 0 WARN, 130 NOTEs, all carried forward above.*
+*Prior review (2026-12-08, commit 6789892): Refresh review of df7dfc9..6789892 (local reviewer switched to zat-localreview, `--providers`, local provider started after Step 3); 2 WARNs fixed by /codefix (committed as 4415f5c), 139 NOTEs, 138 carried forward above and the README pipeline-list NOTE resolved by 974900b.*
 
-<!-- REVIEW_META: {"date":"2026-12-08","commit":"6789892","reviewed_up_to":"6789892d93a3ab99eb4e566c020c1112848ceb7a","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":139} -->
+<!-- REVIEW_META: {"date":"2026-12-15","commit":"974900b","reviewed_up_to":"974900b619cc81f1179fb900f6d8695554c95dcc","base":"origin/main","tier":"refresh","block":0,"warn":1,"note":143} -->
