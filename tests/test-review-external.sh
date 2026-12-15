@@ -278,7 +278,7 @@ if command -v shellcheck >/dev/null 2>&1; then
     pass "shellcheck: review-external.sh"
   else
     fail "shellcheck: review-external.sh"
-    shellcheck -S warning "${SCRIPT}" 2>&1 | sed 's/^/         /' | head -20
+    shellcheck -S warning "${SCRIPT}" 2>&1 | sed 's/^/         /' | head -20 || true
   fi
 else
   echo "  skip (shellcheck not installed)"

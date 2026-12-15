@@ -40,7 +40,7 @@ This file is for developers modifying this repo: what each piece is, what must s
 - Registered in `~/.claude/settings.json` by `zat.env-install.sh`
 
 **Test suites** (`tests/*.sh`):
-- Match text held in a variable with `text_match <text> <grep args...>`, never by piping it into `grep -q`. grep stops at its first match, bash writes multi-line text a line at a time, and `pipefail` then reports the killed writer as a failed match. Required phrases failed at random, and checks for forbidden ones passed. Each suite that needs the helper defines its own copy; lint forbids the pipe in every suite and tests the helper
+- Match text held in a variable with `text_match <text> <grep args...>`, never by piping it into `grep -q`. grep stops at its first match, bash writes multi-line text a line at a time, and `pipefail` then reports the killed writer as a failed match. Required phrases failed at random, and checks for forbidden ones passed. Each suite that needs the helper defines the same one-line copy; lint forbids the pipe in every suite, compares the copies, and tests the helper
 - A suite that creates a repository runs `unset $(git rev-parse --local-env-vars)` before its first git command and ends every `mktemp -d` with `|| exit 1`. An inherited `GIT_DIR` wins over `git -C`, and `git -C ""` stays in the caller's directory, so without them the setup commits and pushes can land in the real repository. Lint pins both
 
 **gitconfig files**:

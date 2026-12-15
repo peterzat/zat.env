@@ -50,7 +50,7 @@ Checks by category:
 | Security guards | `--range` leading-dash rejection, reviewer credential modes, deny-list union, per-provider stdout/stderr capture and own-tag findings demux |
 | Skill frontmatter | Missing required fields (name, description, context) |
 | Shellcheck | Static analysis of every shell script in the repo |
-| Text matching in the test suites | A pipe into `grep -q`, which fails at random under `pipefail`; `text_match` finding early, last, and absent lines in text larger than a pipe buffer |
+| Text matching in the test suites | A pipe into `grep -q`, which fails at random under `pipefail`; `text_match` finding early, last, and absent lines in text larger than a pipe buffer, and failing on an invalid pattern; a suite's copy of it drifting |
 | Test repository isolation | A suite that creates a repo without clearing git's own variables first, or without stopping when `mktemp -d` fails; either lets its commits and pushes reach the real repository |
 
 Target files are checked for existence before grepping. A missing file (renamed skill, path typo) fails loudly rather than silently passing or failing.

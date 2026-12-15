@@ -43,9 +43,13 @@ text_match() {
   # mid-text makes the pipeline report failure although the text matched. A
   # required phrase then failed at random, and a forbidden one passed. Here
   # grep's status is the only one that counts. Not a here-string, which hung on
-  # Git Bash for some sizes near 64 KB (see the Windows section).
-  local text="$1"; shift
-  grep -q "$@" < <(printf '%s\n' "${text}")
+  # Git Bash for some sizes near 64 KB (see the Windows section). As in hasnt,
+  # a grep error is a failure of its own, or a check that forbids a phrase
+  # would read a broken pattern as no match and pass.
+  local text="$1" rc=0; shift
+  grep -q "$@" < <(printf '%s\n' "${text}") || rc=$?
+  if (( rc > 1 )); then fail "text_match: grep error ${rc}, invalid pattern? [$*]"; fi
+  return "${rc}"
 }
 
 text_has() {
@@ -2177,7 +2181,7 @@ if command -v shellcheck >/dev/null 2>&1; then
       pass "shellcheck: ${name}"
     else
       fail "shellcheck: ${name}"
-      shellcheck -S warning "${script}" 2>&1 | sed 's/^/         /' | head -20
+      shellcheck -S warning "${script}" 2>&1 | sed 's/^/         /' | head -20 || true
     fi
   done
 else
@@ -2204,9 +2208,46 @@ if text_match "${BIG_TEXT}" -x 'line 20000' && ! text_match "${BIG_TEXT}" -x 'li
 else
   fail "text_match: reads to the last line, and reports no match as no match"
 fi
+# A subshell, so the failure it records does not count here.
+if [[ "$(text_match 'x' -E 'a(b' 2>/dev/null || true)" == *"grep error"* ]]; then
+  pass "text_match: an invalid pattern is a failure, not a no-match"
+else
+  fail "text_match: an invalid pattern is a failure, not a no-match"
+fi
+
+# The pipe may be |&, grep may be egrep or fgrep or follow VAR=value, and -q may
+# follow other arguments; `cmd || grep -q` is not a pipe. P keeps the examples
+# below from matching in this file.
+PIPED_GREP_Q='(^|[^|])\|&?[[:space:]]*([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*[ef]?grep[[:space:]]+([^|;&)]*[[:space:]])?(-[A-Za-z]*q|--quiet|--silent)'
+P='|'
+missed=""
+for line in "x ${P} grep -q y" "x ${P}& grep -qF y" "x ${P} grep -m1 -q y" "x ${P} grep -e y -q" \
+            "x ${P} egrep -q y" "x ${P} LC_ALL=C grep -q y" "  ${P} grep --quiet y"; do
+  text_match "${line}" -E -- "${PIPED_GREP_Q}" || missed="${missed} [${line}]"
+done
+for line in "x ${P}${P} grep -q y file" "[[ \$(x ${P} grep -c y) -eq 1 ]]" "x ${P} grep y >/dev/null"; do
+  if text_match "${line}" -E -- "${PIPED_GREP_Q}"; then missed="${missed} [wrongly: ${line}]"; fi
+done
+if [[ -z "${missed}" ]]; then
+  pass "the pattern for a pipe into grep -q knows its spellings"
+else
+  fail "the pattern for a pipe into grep -q knows its spellings:${missed}"
+fi
+
+# The other suites' copies of text_match are one line, the same in each.
+read -r TEXT_MATCH_COPY <<'EOF'
+text_match() { local text="$1"; shift; grep -q "$@" < <(printf '%s\n' "${text}"); }
+EOF
 for suite in "${REPO_DIR}/tests"/*.sh; do
-  hasnt "${suite}" '\|[[:space:]]*grep[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(-[A-Za-z]*q|--quiet|--silent)' \
-    "$(basename "${suite}"): no pipe into grep -q (use text_match)"
+  name="$(basename "${suite}")"
+  hasnt "${suite}" "${PIPED_GREP_Q}" "${name}: no pipe into grep -q (use text_match)"
+  if [[ "${name}" != lint-skills.sh ]] && grep -q 'text_match' "${suite}"; then
+    if grep -qxF -- "${TEXT_MATCH_COPY}" "${suite}"; then
+      pass "${name}: its text_match is the standard copy"
+    else
+      fail "${name}: its text_match is the standard copy"
+    fi
+  fi
 done
 
 # --- Test repositories stay apart from the real one ---
