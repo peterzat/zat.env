@@ -21,7 +21,12 @@ fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; 
 # Never pipe into `grep -q` instead: see text_match in lint-skills.sh.
 text_match() { local text="$1"; shift; grep -q "$@" < <(printf '%s\n' "${text}"); }
 
-WORK_DIR=$(mktemp -d)
+# Clear git's own variables before the first git command: with GIT_DIR set,
+# `git -C` acts on that repository instead of the scratch one. Lint pins this.
+# shellcheck disable=SC2046  # one word per variable name
+unset $(git rev-parse --local-env-vars)
+
+WORK_DIR=$(mktemp -d) || exit 1
 cleanup() { cd /tmp || true; rm -rf "${WORK_DIR}"; }
 trap cleanup EXIT
 

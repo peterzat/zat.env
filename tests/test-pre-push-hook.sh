@@ -35,6 +35,11 @@ fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; 
 # Never pipe into `grep -q` instead: see text_match in lint-skills.sh.
 text_match() { local text="$1"; shift; grep -q "$@" < <(printf '%s\n' "${text}"); }
 
+# Clear git's own variables before the first git command: with GIT_DIR set,
+# `git -C` acts on that repository instead of the scratch one. Lint pins this.
+# shellcheck disable=SC2046  # one word per variable name
+unset $(git rev-parse --local-env-vars)
+
 # Invoke the hook with a command string wrapped in a minimal JSON payload.
 # Prints nothing on stdout/stderr; returns the exit code.
 invoke_hook() {
@@ -73,7 +78,7 @@ assert_exit() {
 # Set up a throwaway git repo with one committed file, so we have a meaningful
 # diff to test against and a well-defined upstream.
 setup_test_repo() {
-  TEST_REPO=$(mktemp -d)
+  TEST_REPO=$(mktemp -d) || exit 1
   git -C "${TEST_REPO}" init -q -b main
   git -C "${TEST_REPO}" config user.email test@test.invalid
   git -C "${TEST_REPO}" config user.name "test"
@@ -111,7 +116,7 @@ invoke_in_test_repo() {
 # ----------------------------------------------------------------------
 
 # A scratch directory that is NOT a git repo, used for detection-only tests.
-SCRATCH_NOGIT=$(mktemp -d)
+SCRATCH_NOGIT=$(mktemp -d) || exit 1
 trap 'rm -rf "${SCRATCH_NOGIT}" "${JQ_SHIM_DIR:-}"; rm -rf "${TEST_REPO:-}"; rm -f "${TEST_MARKER:-}" "${TEST_SKIP_MARKER:-}"' EXIT
 
 # ============================================================
@@ -617,7 +622,7 @@ for cmd in "${same_command_cmds[@]}"; do
 done
 
 # The incident itself: an unborn branch with only untracked files.
-UNBORN_REPO=$(mktemp -d)
+UNBORN_REPO=$(mktemp -d) || exit 1
 git -C "${UNBORN_REPO}" init -q -b main
 echo "x" > "${UNBORN_REPO}/README.md"
 ec=0
@@ -773,7 +778,7 @@ echo "==> Regression: git -C judges the repo it targets, not the current one"
 # ============================================================
 # `git -C other push` from a clean checkout read as nothing to review.
 
-OTHER_REPO=$(mktemp -d)
+OTHER_REPO=$(mktemp -d) || exit 1
 git -C "${OTHER_REPO}" init -q -b main
 git -C "${OTHER_REPO}" config user.email test@test.invalid
 git -C "${OTHER_REPO}" config user.name "test"
@@ -918,7 +923,7 @@ echo "==> Regression: a repo with no working tree is refused, not read as no rep
 # though git pushes from there.
 
 setup_test_repo
-BARE_REPO=$(mktemp -d)
+BARE_REPO=$(mktemp -d) || exit 1
 git -C "${BARE_REPO}" init -q --bare
 expect_in_repo 'git -C .git push' 2 "git -C .git refused" "no working tree"
 expect_in_repo 'git -C .git/hooks push' 2 "git -C .git/hooks refused" "no working tree"
@@ -949,8 +954,8 @@ done
 expect_in_repo 'GIT_TRACE=1 git push' 0 "other assignment prefix on a clean tree: allowed"
 
 # git resolves -C through the symlink; a logical cd would judge a different repo.
-LINK_PARENT=$(mktemp -d)
-LINK_REAL=$(mktemp -d)
+LINK_PARENT=$(mktemp -d) || exit 1
+LINK_REAL=$(mktemp -d) || exit 1
 mkdir "${LINK_REAL}/inner"
 ln -s "${LINK_REAL}/inner" "${LINK_PARENT}/link"
 git -C "${LINK_REAL}" init -q -b main
@@ -1242,7 +1247,7 @@ for cmd in \
   'git -c a.b=c\ d push'; do
   expect_in_repo "${cmd}" 2 "push behind a mixed quote or redirection detected: ${cmd}"
 done
-SCRATCH_PLAIN=$(mktemp -d)
+SCRATCH_PLAIN=$(mktemp -d) || exit 1
 for cmd in \
   "git -c \"x.y=a -C ${SCRATCH_PLAIN}\" push" \
   "git -c x.y=\$(echo -C ${SCRATCH_PLAIN}) push" \
@@ -1421,7 +1426,7 @@ echo "==> Windows: CRLF from jq, the PowerShell tool, and jq failing"
 # "push\r" and passed the gate. A shim that ends each line of the real jq's
 # output with CR reproduces that on every platform.
 
-JQ_SHIM_DIR=$(mktemp -d)
+JQ_SHIM_DIR=$(mktemp -d) || exit 1
 REAL_JQ=$(command -v jq)
 mkdir -p "${JQ_SHIM_DIR}/crlf" "${JQ_SHIM_DIR}/broken"
 cat > "${JQ_SHIM_DIR}/crlf/jq" <<'EOF'

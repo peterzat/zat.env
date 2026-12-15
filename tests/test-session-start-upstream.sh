@@ -40,7 +40,7 @@ TOTAL=0
 pass() { TOTAL=$((TOTAL + 1)); printf '  ok   %s\n' "$1"; }
 fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; }
 
-T="$(mktemp -d)"
+T="$(mktemp -d)" || exit 1
 trap 'rm -rf "${T}"' EXIT
 # Work from the temp dir, so a `git -C ""` from an empty variable acts on a
 # scratch directory rather than the repo the suite runs from.
@@ -56,7 +56,11 @@ mkdir -p "${HOME}"
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-unset GIT_SSH_COMMAND GIT_SSH GIT_DIR GIT_WORK_TREE
+# git's own variables (GIT_DIR and the rest) would point `git -C` at another
+# repository. Lint pins this.
+# shellcheck disable=SC2046  # one word per variable name
+unset $(git rev-parse --local-env-vars)
+unset GIT_SSH_COMMAND GIT_SSH
 unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 
 # new_pair <name>: an upstream repo <name>-up with one commit, and a clone

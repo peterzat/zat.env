@@ -2209,6 +2209,37 @@ for suite in "${REPO_DIR}/tests"/*.sh; do
     "$(basename "${suite}"): no pipe into grep -q (use text_match)"
 done
 
+# --- Test repositories stay apart from the real one ---
+# GIT_DIR wins over `git -C`, so a suite that inherits it (git before 2.35 sets
+# it for `git rebase -x`, and git sets it for hooks) runs its setup commits and
+# pushes in the real repository. A failed `mktemp -d` does the same, because
+# `git -C ""` stays in the caller's directory. Either could push main without a
+# review, or move origin/main so the gate reads nothing to review.
+
+echo ""
+echo "==> Test repositories stay apart from the real one"
+
+REPO_SUITES=0
+for suite in "${REPO_DIR}/tests"/*.sh; do
+  name="$(basename "${suite}")"
+  first_repo=$(grep -m1 -nE '^[[:space:]]*git (-C [^ ]+ )?(init|clone) ' "${suite}" | cut -d: -f1) || true
+  [[ -n "${first_repo}" ]] || continue
+  REPO_SUITES=$((REPO_SUITES + 1))
+  cleared=$(grep -m1 -nxF 'unset $(git rev-parse --local-env-vars)' "${suite}" | cut -d: -f1) || true
+  if [[ -n "${cleared}" ]] && (( cleared < first_repo )); then
+    pass "${name}: clears git's own variables before it creates a repo"
+  else
+    fail "${name}: clears git's own variables before it creates a repo"
+  fi
+  hasnt "${suite}" '\$\(mktemp -d\)"?[[:space:]]*$' \
+    "${name}: stops when mktemp -d fails"
+done
+if (( REPO_SUITES > 0 )); then
+  pass "found the suites that create repos (${REPO_SUITES})"
+else
+  fail "found the suites that create repos (none matched; the two checks above did not run)"
+fi
+
 # --- Skill frontmatter parses ---
 # Claude Code drops a SKILL.md's whole frontmatter when its YAML does not parse
 # (debug log: "failed to parse and was ignored"); the skill then runs inline with
