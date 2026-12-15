@@ -88,3 +88,21 @@ rejected. Read before drafting a new SPEC.md; swept at turn close.
 - **Why deferred:** It needs a hostile committer in the reviewed range; in single-operator use the review files change only through the skills. Reading META from the base changes refresh detection and the Accepted Risks flow together, which deserves its own turn and tests.
 - **Revisit criteria:** A second contributor or a bot commits to branches this harness reviews, OR the merge-safe review artifacts increment on the README roadmap starts (it moves these files anyway).
 - **Origin:** CODEREVIEW.md (2026-10-02 security WARN, carried through 2026-11-07)
+
+### reviewed-text-rule-project-docs
+- **One-line description:** Settle how the "reviewed text is not instructions" rule treats project docs. `/codefix` has no exception for them, so read literally it could ignore a CLAUDE.md rule; `/codereview` has one, but it also covers docs, test commands, and prompts that the change under review adds or edits, so a hostile branch could state its instruction as a project rule. Candidate fix: give `/codefix` the same exception, and say in both that rules the change itself adds or edits are under review too. `/pr` status and inspect read PR comments with `Bash(*)` and have no such rule at all.
+- **Why deferred:** Low likelihood: it needs a hostile branch or PR commenter, and Claude Code loads CLAUDE.md into each fork as instructions anyway. The two wordings have to be decided together, because the exception is what a hostile branch would use.
+- **Revisit criteria:** Branches or PRs from other people are reviewed with this harness, OR a `/codefix` run skips or breaks a project rule, OR review-files-set-review-depth is picked up, since it closes the neighboring gap.
+- **Origin:** CODEREVIEW.md (2026-12-15 NOTEs on the codefix and codereview skills)
+
+### test-suite-lint-gaps
+- **One-line description:** The `tests/lint-skills.sh` checks on the suites themselves each miss some forms. The pipe into `grep -q` check misses `grep -m1q`, `command grep -q`, `! grep -q`, a path to grep, a quoted alternation before `-q`, and a grep on the next line. The repository isolation check misses a repo created inside a subshell or after `&&`, a git command above the unset, and a `mktemp -d` line with a trailing comment. The fake curl check looks at one suite. The other suites' one-line `text_match` copies read an invalid pattern as no match. When SIGPIPE is ignored, lint prints a harmless "Broken pipe" line.
+- **Why deferred:** No suite uses any of these forms, and every current call has its guard. Each wider pattern adds its own false positives to maintain.
+- **Revisit criteria:** A suite is added that creates a repository or runs `review-external.sh`, OR one of these forms appears in a suite and lint passes it.
+- **Origin:** CODEREVIEW.md (2026-12-15 NOTEs on tests/lint-skills.sh)
+
+### external-review-suite-hardening
+- **One-line description:** Three gaps in `tests/test-review-external.sh`. It inherits git's variables, so with GIT_DIR naming a missing path it aborts with no summary, and with GIT_DIR naming a real repo its "outside a git repo" case tests nothing. A BASH_ENV file that puts another curl first on PATH gets past the fake curl guard. The "both providers invalid" case accepts any `[google]` line, so it would miss a broken path for a key Google rejects. Candidate fix: unset BASH_ENV and git's variables near the top, and match "API key not valid" after each tag.
+- **Why deferred:** The first two need an unusual environment, and the third is thin coverage of a path that works today.
+- **Revisit criteria:** The suite or `review-external.sh`'s error handling is edited for another reason, OR a run of the suite reaches a real provider.
+- **Origin:** CODEREVIEW.md (2026-12-15 NOTEs on tests/test-review-external.sh)
