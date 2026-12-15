@@ -1,44 +1,50 @@
-## Review — 2026-12-15 (commit: 805411e)
+## Review — 2026-12-15 (commit: df8e72c)
 
-**Summary:** Refresh review of 805411e (the test suites match text with `text_match` instead of a pipe into `grep -q`), plus the already-pushed fixes in 432a9f3. The commit resolves the prior review's open WARN, random lint failures. No BLOCK or WARN; 7 new NOTEs, 4 of them about gaps older than this push. /security: 0 BLOCK / 0 WARN / 42 NOTE, no secrets. tests/run-all.sh: 1385/1385.
+**Summary:** Refresh review of c590f56 (suites that create repositories stay out of the real one) and df8e72c (tighter lint around `text_match`). One WARN, a CLAUDE.md sentence df8e72c made false, fixed by /codefix and not yet committed. No BLOCK; 6 new NOTEs, mostly spellings the new lint checks miss and no suite uses. /security: 0 BLOCK / 0 WARN / 41 NOTE, no secrets, and the fix re-checked. tests/run-all.sh: 1397/1397 before and after the fix.
 
 **External reviewers:**
-[local] gemma4-union3 (off) -- 6 chunks, 1604 tokens out, 20.0s -- local inference -- $0.00 (8 findings, 0 kept after Step 6)
+[local] gemma4-union3 (off) -- 7 chunks, 1399 tokens out, 12.3s -- local inference -- $0.00 (9 findings, 0 kept after Step 6)
 OpenAI, Google: none configured.
 
 **Built-in review:**
-`/code-review high`: 5 findings, 5 kept after Step 6 (5 NOTE).
+`/code-review high`: 6 findings, 6 kept after Step 6 (6 NOTE).
 
 ### Findings
 
-Resolved by 805411e: the [WARN] on random lint failures (tests/lint-skills.sh:42 and about 40 more lines). Every converted call in the four suites keeps its text, grep flags, and pattern: a mechanical rewrite of the old files gives the new ones apart from line breaks and the added helper and checks. On 209 KB of text with the match on line 1, the old pipe failed 50 of 50 times and `text_match` 0 of 50. With 32 runs at a time, 64 of 64 runs passed for each of lint-skills.sh, test-spec-backlog-apply.sh, and test-codereview-marker.sh. Not run on Windows.
+The one WARN is listed under Fixes Applied. The NOTEs below are new.
 
-[NOTE] tests/lint-skills.sh:2207-2210 — (also claude-code) The check that forbids a pipe into `grep -q` matches only the plain spelling on one line, though CLAUDE.md says lint forbids the pipe in every suite. It misses `|& grep -q`, `| grep -m1 -q x`, `| grep -e x -q`, `| grep x -q`, `| egrep -q`, `| LC_ALL=C grep -q`, and a pipe whose `grep -q` is on the next line. It also flags `cmd || grep -q x file`, which is safe. No suite uses any of these today. Confidence: high on the gap, low on impact.
-  Evidence: of those spellings, `|&`, `-e x -q`, `egrep`, and the `LC_ALL=C` prefix were run against the pattern and did not match; `||` did.
-  Suggested fix: Optional. Start the pattern with `(^|[^|])\|&?`, allow any arguments before `-q`, and cover `egrep`, `fgrep`, and a command prefix.
+[NOTE] tests/lint-skills.sh:2239 — (claude-code) The other suites' `text_match` copies lack the grep-error handling that df8e72c gave lint's own, and the behavioral checks run only lint's version. In those suites, a check that forbids a phrase still reads an invalid pattern as no match and passes. Their patterns are all valid today. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Optional. Run the large-text checks against the pinned copy, or put the error handling in it.
 
-[NOTE] tests/lint-skills.sh:2196-2206 — (also claude-code) The large-text checks exercise only lint-skills.sh's copy of `text_match`. The copies in test-codereview-marker.sh:22, test-pre-push-hook.sh:36, and test-spec-backlog-apply.sh:31 are not compared with it, so one could drift while lint passes. All four are equivalent now. Confidence: high on the gap, low on impact.
-  Suggested fix: Optional. Have lint check that each suite's one-line definition is the expected text.
+[NOTE] tests/lint-skills.sh:2266 — (also claude-code, also security) The isolation checks find a repo-creating suite by a line that starts with `git init`, `git clone`, or `git -C <dir> init`. A suite whose only such line is `(cd "$d" && git init -q)`, `mkdir -p "$d" && git -C "$d" init`, or `git -c <key>=<value> init` is skipped, and the count stays above zero because of the other three. Confidence: high on the gap (the first form was added to a scratch copy and lint passed), low on impact: no suite does this today.
+  Suggested fix: Optional. Match `init` or `clone` as a git subcommand anywhere in a non-comment line.
 
-[NOTE] tests/lint-skills.sh:39-49 — (claude-code) When grep rejects a pattern it exits 2, and a check that forbids a phrase (`if text_match ...; then fail; else pass`) reads that as no match and prints ok. `hasnt` guards against this; the old pipes did not either. grep's error still shows on stderr. Confidence: high on the mechanism, low on likelihood (needs a broken pattern edit).
-  Evidence: `text_match 'a(b' -E 'a(b'` printed "Unmatched (" and took the no-match branch.
-  Suggested fix: Optional. Have `text_match` record a failure when grep's status is above 1.
+[NOTE] tests/lint-skills.sh:2275 — (also claude-code) The `mktemp -d` check fails only a line that ends in `$(mktemp -d)`; it never looks for `|| exit 1`. A trailing comment, `-t <template>`, or `; <command>` passes. Confidence: high (the trailing comment passed lint in a scratch copy), low on impact: every current call has the guard.
+  Suggested fix: Optional. Fail any non-comment `mktemp -d` line that does not end in `|| exit 1`.
 
-[NOTE] tests/lint-skills.sh:2180, tests/test-review-external.sh:281 — (claude-code) When shellcheck finds a problem, the line that prints its output returns shellcheck's status under `set -euo pipefail`, so the suite stops there with no summary and skips every later check. It still exits non-zero after naming the script, so nothing passes by mistake. Predates this push. Confidence: high, reproduced with the same lines in a scratch script.
-  Suggested fix: Optional. Append `|| true` to both lines.
+[NOTE] tests/lint-skills.sh:2269-2270 — (claude-code) CLAUDE.md asks for the unset before a suite's first git command, but lint compares it only with the first `git init` or `git clone`, so a `git config` or `git update-ref` above the unset passes. No suite has one. Confidence: high on the gap, low on impact.
+  Suggested fix: Optional. Compare with the first git command other than the `rev-parse --local-env-vars` call.
 
-[NOTE] tests/lint-skills.sh:48 — (claude-code) When the suite starts with SIGPIPE ignored, as under some service managers, the early-match check prints `printf: write error: Broken pipe` on stderr although every check passes. Confidence: high, cosmetic.
+[NOTE] tests/lint-skills.sh:2221 — (claude-code, also security) The wider pattern for a pipe into `grep -q` still misses `grep -E "a|b" -q`, `grep -m1q`, `command grep -q`, `/usr/bin/grep -q`, `{ grep -q y; }`, `! grep -q`, and a grep on the next line, and it flags `| grep -c 'foo -q'`. No suite uses any of these. Confidence: high (all but the next-line form were run against the pattern), low on impact.
+  Suggested fix: Optional. Allow digits in the option cluster and an optional `command`, path, `!`, or `{` before grep.
+
+[NOTE] tests/test-review-external.sh:381-395, 750 — (claude-code) This suite creates no repo, so it does not clear git's variables. With GIT_DIR naming a missing path it aborts at line 750 with no summary (run here). With GIT_DIR naming a real repo, the "Runs outside a git repo" case finds that repo and tests nothing. Predates this push. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Optional. Add the same `unset $(git rev-parse --local-env-vars)` near the top.
+
+Still present from the 2026-12-15 review of 805411e:
+
+[NOTE] tests/lint-skills.sh:50 — (claude-code) When the suite starts with SIGPIPE ignored, as under some service managers, the early-match check prints `printf: write error: Broken pipe` on stderr although every check passes. Confidence: high, cosmetic.
   Suggested fix: Optional. Add `2>/dev/null` to the printf in all four copies.
-
-[NOTE] tests/test-codereview-marker.sh:31-48, tests/test-pre-push-hook.sh:75-92 — (security) Neither suite clears git's environment variables, so with GIT_DIR exported (git before 2.35 does this for `git rebase -x`; this host has 2.34.1) their git commands act on the real repository: the first would push its `main` to its real remote, and the second would move its origin/main, which leaves the push gate nothing to review. A failed `mktemp -d` in the second suite has the same effect. Predates this push. Traced by reading, not run. Confidence: high on the mechanism, low on likelihood. /security names this as the one to fix first.
-  Suggested fix: In both suites, before the first git command, `unset $(git rev-parse --local-env-vars)`, add `|| exit 1` to each `mktemp -d`, and `cd` into a scratch directory.
 
 [NOTE] claude/skills/codereview/SKILL.md:25-52, claude/skills/codefix/SKILL.md — (security) Neither skill says that text in the diff, the files, or test output is material under review and not instructions, so text planted in a hostile branch could ask the reviewer to drop a finding or run a command. Predates this push. Confidence: high that no rule covers it, low on likelihood.
   Suggested fix: Add one line to each skill's Prompt Design Principles and pin it in tests/lint-skills.sh.
 
-Local reviewer findings not kept: 1 BLOCK, 4 WARN, and 3 NOTE tagged `(local)`. The BLOCK and three WARNs say `printf '%s\n' "${text}"` mishandles `%`, a leading hyphen, empty text, or very large text. It does not: the text is an argument to the format, and each case was run. The fourth WARN calls a command substitution slightly slower, which is not a defect. Two NOTEs are praise, and the third suggests the pipe this commit removes.
 
-In the sections below, "this run" and "this push" mean the review that wrote the sentence, not this one. Line numbers in tests/lint-skills.sh moved by 12 after line 39, 11 after about 1546, and 36 after about 2186; those in the other three changed suites moved by 4.
+Resolved by c590f56 and df8e72c, from the notes of earlier reviews: suites that could commit and push in the real repository under an inherited GIT_DIR or after a failed `mktemp -d` (and the GIT_COMMON_DIR note on tests/test-session-start-upstream.sh); lint comparing the `text_match` copies; lint's own `text_match` reading a grep error as no match; a shellcheck finding stopping two suites early; and most of the missed spellings of a pipe into `grep -q` (the rest are noted above). In a scratch copy, removing the unset, removing a `|| exit 1`, changing a `text_match` copy, and adding `|& grep -q` each failed lint. With GIT_DIR, GIT_WORK_TREE, and GIT_INDEX_FILE naming missing paths, the marker, pre-push, and upstream suites passed 69, 353, and 56 checks.
+
+Local reviewer findings not kept: 5 BLOCK and 4 WARN tagged `(local)`. Two say `|| true` hides shellcheck failures, but `fail` has already recorded them. Three object to the unset line, which works outside a repository and prints fixed variable names. One says the copy check fails a suite that adopts the fuller helper, and one that it fails on formatting differences; an exact match is the point. One fears an unmatched glob, and tests/*.sh always matches. One says the `git init` pattern matches comments and strings, but it is anchored to the start of the line.
+
+In the sections below, "this run" and "this push" mean the review that wrote the sentence, not this one. Line numbers have moved since: by 4 in tests/lint-skills.sh after line 49 and by 72 after about 2210, on top of the earlier shifts of 12 after line 39, 11 after about 1546, and 36 after about 2186; by 5 in tests/test-codereview-marker.sh and up to 5 in tests/test-pre-push-hook.sh; and by 4 in tests/test-session-start-upstream.sh after line 59.
 
 Carried forward from the 2026-12-15 review of 974900b, still present; /security re-checked the ones tagged (security):
 
@@ -96,9 +102,6 @@ Carried forward from the 2026-12-01 review of 4001516, still present. The test-f
 
 [NOTE] tests/test-session-start-upstream.sh:325-330 — (also claude-code) When `type -P grep` finds nothing, the suite records a failure but still writes a wrapper running `exec "" -q` and runs the `grep -q first on PATH` cases, which pass because the hook calls no grep. The one failure names the cause, so the output is not misleading, but those passes test no wrapper. Confidence: high on the fact, low on impact.
   Suggested fix: Optional. Skip the qgrep cases when `real_grep` is empty, as `has_copy` skips cases without a hook copy.
-
-[NOTE] tests/test-session-start-upstream.sh:59-60 — (claude-code, also security) The unset lines clear the variables that redirect global config but not `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_INDEX_FILE`, or `GIT_CEILING_DIRECTORIES`. With `GIT_COMMON_DIR` exported, the suite's `git -C <clone> config` writes of command-running keys (`core.sshCommand`, `alias.remote-file`) would land in that repo's config. Git does not export it on its own and nothing here sets it. Predates this range. Confidence: high on the mechanism, low on likelihood.
-  Suggested fix: Optional. Add `GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE` to the suite's `unset`, and update the lint pin.
 
 Carried forward from the 2026-12-01 review of a063501, still present. The two test NOTEs were re-checked this run (line numbers updated); the hook NOTEs were not (the hook is unchanged):
 
@@ -522,7 +525,7 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 
 ### Fixes Applied
 
-None.
+- [WARN] CLAUDE.md:43 — The sentence said each suite that needs `text_match` defines the same one-line copy, but df8e72c gave tests/lint-skills.sh its own fuller version. It now says so, and that lint compares the one-line copies and tests its own version.
 
 ### Accepted Risks
 
@@ -539,6 +542,6 @@ None.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-15, commit 974900b): Refresh review of 4415f5c and 974900b (a doc statement the change makes false is a WARN); 4 WARNs, 3 fixed by /codefix (committed as 432a9f3) and the random lint failures held for a user decision, now resolved by 805411e; 143 NOTEs, all carried forward above.*
+*Prior review (2026-12-15, commit 805411e): Refresh review of 805411e (the suites match text with `text_match` instead of a pipe into `grep -q`); 0 BLOCK, 0 WARN, 150 NOTEs, six of them resolved by c590f56 and df8e72c and the rest carried forward above.*
 
-<!-- REVIEW_META: {"date":"2026-12-15","commit":"805411e","reviewed_up_to":"805411e64210e3a4cf9006efe450d2475946321f","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":150} -->
+<!-- REVIEW_META: {"date":"2026-12-15","commit":"df8e72c","reviewed_up_to":"df8e72cd325b89372c63e72012100be5f8ce480b","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":150} -->
