@@ -1092,6 +1092,25 @@ has "${SKILLS}/codereview/SKILL.md" "Evidence grounding" \
   "codereview: evidence-grounding principle present"
 has "${SKILLS}/codereview/SKILL.md" "a regression-risk finding names the callers it traced" \
   "codereview: regression dimension requires traced callers"
+# A doc statement the change makes false must be a WARN in both places that
+# state severity: /codefix ignores NOTEs, so a false line filed as a NOTE ships.
+# Newlines are folded so a re-wrap does not break the checks.
+CR_S4=$(awk '/^## Step 4:/{p=1} /^## Step 5:/{p=0} p' "${SKILLS}/codereview/SKILL.md" | tr -s ' \n' ' ')
+CR_S6=$(awk '/^## Step 6:/{p=1} /^## Step 6\.5:/{p=0} p' "${SKILLS}/codereview/SKILL.md" | tr -s ' \n' ' ')
+text_has "${CR_S4}" "Search the project's docs .* for what the change renames, removes, or alters" \
+  "codereview: Step 4 searches the docs for what the change alters"
+text_has "${CR_S4}" "statement this change makes false is a WARN, even in a file the diff does not touch" \
+  "codereview: Step 4 makes a falsified doc statement a WARN, in or out of the diff"
+text_has "${CR_S4}" "rule the code was meant to keep, the code is wrong, not the doc" \
+  "codereview: Step 4 blames the code when it breaks a documented rule"
+text_has "${CR_S4}" "Missing or thin documentation is not a finding" \
+  "codereview: Step 4 does not ask for more documentation"
+text_has "${CR_S4}" "Dated records \(ADRs, changelogs, release notes\) .* are not stale" \
+  "codereview: Step 4 exempts dated records"
+text_has "${CR_S6}" "\*\*WARN\*\* — Should fix\.[^*]*a doc statement this change makes false" \
+  "codereview: Step 6 WARN definition includes a falsified doc statement"
+has "${README}" "^4\. .*local external reviewer" \
+  "README: pipeline list starts the local reviewer at step 4"
 has "${SKILLS}/codereview/SKILL.md" "refactoring that enables the main change is not a mixed concern" \
   "codereview: spaghetti dimension exempts preparatory refactoring"
 hasnt "${SKILLS}/security/SKILL.md" "Pressure Test" \

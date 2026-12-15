@@ -396,6 +396,14 @@ Evaluate every change against these dimensions:
 5. **Regression risk** — Could this break existing functionality? Are there adequate tests
    for the changed behavior? For changes to shared functions or public APIs, trace at
    least the primary callers; a regression-risk finding names the callers it traced.
+
+   Documentation can regress too. Search the project's docs (README, CLAUDE.md,
+   `docs/`, and the like, but not the review-output files) for what the change
+   renames, removes, or alters. A statement this change makes false is a WARN,
+   even in a file the diff does not touch; suggest the corrected wording. If the
+   statement is a rule the code was meant to keep, the code is wrong, not the doc.
+   Missing or thin documentation is not a finding. Dated records (ADRs,
+   changelogs, release notes) describe their own time and are not stale.
 6. **Spec alignment** — If SPEC.md exists: do the changes move toward the stated
    acceptance criteria, or do they contradict or ignore the spec? This is not a
    BLOCK/WARN source on its own (the agent may be doing preparatory or refactoring
@@ -625,8 +633,9 @@ Classify every finding:
 
 - **BLOCK** — Must fix before pushing. Bugs, data loss risks, security vulnerabilities,
   broken tests, spaghetti commits mixing unrelated concerns.
-- **WARN** — Should fix. Missing error handling, untested critical paths, poor variable
-  names that make code hard to understand.
+- **WARN** — Should fix. Missing error handling, untested critical paths, a doc
+  statement this change makes false, poor variable names that make code hard to
+  understand.
 - **NOTE** — Informational only. Optional improvements, alternative approaches to
   consider, and findings you are not confident in. Do not auto-fix these.
 

@@ -359,9 +359,9 @@ For external or cloned projects, SPEC.md describes what you are building or chan
 1. Reads prior review state from CODEREVIEW.md, SECURITY.md, TESTING.md, and SPEC.md (scoped reads)
 2. Gathers the diff against the push gate's base (committed-but-unpushed and uncommitted changes; the whole tree on a first push), classifies the review tier, and checks for a prior successful review (refresh detection); if eligible, scopes to files changed since then
 3. Launches `/security` in the background, scoped to files changed since the last security scan (or since upstream if no prior scan), counting committed, staged, and unstaged changes. Agent-instruction markdown (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, files under `.claude/`) is in scope; other markdown is not. If nothing in scope changed since the prior scan, carries forward existing findings instead of re-invoking.
-4. Runs the project's test suite (if one exists) to capture a baseline, then launches Claude Code's built-in `/code-review high` in the background as a second, independent finder
-5. Reviews for correctness, code quality, solution approach, spaghetti detection (mixed concerns in one commit), regression risk, and spec alignment (if SPEC.md exists)
-6. Collects `/security`'s findings, runs optional external reviewers (OpenAI, Google, local GPU) via `review-external.sh` if configured (findings tagged with provider name), and collects the built-in review's findings, tagged `(claude-code)`
+4. Runs the project's test suite (if one exists) to capture a baseline, then launches Claude Code's built-in `/code-review high` in the background as a second, independent finder, and the local external reviewer beside it if one is configured
+5. Reviews for correctness, code quality, solution approach, spaghetti detection (mixed concerns in one commit), regression risk (including docs the change makes false), and spec alignment (if SPEC.md exists)
+6. Collects `/security`'s findings, runs the cloud external reviewers (OpenAI, Google) via `review-external.sh` if configured, and collects the local reviewer's findings and the built-in review's. Each finding is tagged with its source: the provider name, or `(claude-code)` for the built-in
 7. Classifies every finding as BLOCK / WARN / NOTE with evidence citations
 8. Delegates BLOCK/WARN fixes to `/codefix`, a separate skill that runs in its own forked context (builder/verifier separation, up to 3 fix/re-review cycles). Findings outside the diff, including ones carried from earlier reviews, are fixed like any other; only a finding whose fix needs the user's choice (two reasonable fixes, or a change to behavior someone chose) is held back and marked for the user. After each pass it re-reviews the changes and runs `/security` on exactly the files codefix changed, so no fix reaches the push without a security pass and SECURITY.md stops listing fixed findings as open
 9. Re-runs tests after each fix cycle; stops if tests regress
@@ -369,6 +369,8 @@ For external or cloned projects, SPEC.md describes what you are building or chan
 11. Updates `CODEREVIEW.md` with a dated entry and structured metadata footer
 
 **No separate re-check pass.** Claude Opus 5 and later verify their own reasoning without being told to, and Anthropic measured that removing explicit re-check steps saves tokens with no loss in quality. The standards a re-check used to enforce live where the finding is made: evidence grounding in the principles, traced callers in the regression-risk dimension, and the preparatory-refactoring exception in the spaghetti dimension. Independent verification comes from separate contexts (the review itself, `/codefix`, external reviewers, tests), not from the reviewer re-reading its own work. The skill runs at `effort: high` via frontmatter.
+
+**Docs the change makes false.** The review searches the project's docs for what a change renames, removes, or alters, and reports a statement the change makes false as a WARN, so `/codefix` corrects it before the push. As a NOTE it would be recorded and left in place. It does not ask for more documentation, and it leaves dated records (ADRs, changelogs, release notes) alone. It sees only what a diff can show: a line that goes stale later, such as "being built" after a launch, has to be updated with the launch.
 
 **Builder/verifier separation.** The reviewer never fixes code itself. When BLOCK or WARN findings exist, it writes CODEREVIEW.md and delegates to `/codefix`, a separate skill that runs in its own forked context with no memory of the review's reasoning. Codefix reads findings as a spec and applies minimal fixes. The reviewer then re-evaluates independently. No agent grades its own work.
 
@@ -513,7 +515,7 @@ All skills use a consistent three-level severity model:
 | Level | Meaning | Gates push? | Action |
 |-------|---------|-------------|--------|
 | **BLOCK** | Must fix before pushing | Yes | Auto-fixed by /codefix; others report to human |
-| **WARN** | Should fix; significant gap | No | Auto-fixed by /codefix; others report to human |
+| **WARN** | Should fix; significant gap, or a doc statement the change makes false | No | Auto-fixed by /codefix; others report to human |
 | **NOTE** | Informational; improvement opportunity | No | Reported only, never auto-fixed |
 
 The pre-push gate passes when all BLOCKs are resolved and tests have not regressed. Unresolved WARNs are reported but do not block the push. Findings carried forward from a prior review retain their original severity unless the human explicitly adds them to the Accepted Risks section of CODEREVIEW.md.
