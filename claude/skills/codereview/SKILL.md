@@ -398,8 +398,8 @@ Evaluate every change against these dimensions:
    least the primary callers; a regression-risk finding names the callers it traced.
 
    Documentation can regress too. Search the project's docs (README, CLAUDE.md,
-   `docs/`, and the like, but not the review-output files) for what the change
-   renames, removes, or alters. A statement this change makes false is a WARN,
+   `docs/`, and the like, but not BACKLOG.md or the review-output files) for what
+   the change renames, removes, or alters. A statement this change makes false is a WARN,
    even in a file the diff does not touch; suggest the corrected wording. If the
    statement is a rule the code was meant to keep, the code is wrong, not the doc.
    Missing or thin documentation is not a finding. Dated records (ADRs,

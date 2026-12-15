@@ -79,7 +79,7 @@ Do not:
 - Delete or weaken existing tests
 - Add new dependencies
 - Refactor beyond what the finding requires
-- Modify CODEREVIEW.md, SECURITY.md, TESTING.md, or SPEC.md
+- Modify CODEREVIEW.md, SECURITY.md, TESTING.md, SPEC.md, or BACKLOG.md
 
 ## Step 4: Report
 

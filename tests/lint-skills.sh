@@ -310,6 +310,8 @@ has "${SKILLS}/codefix/SKILL.md" "file.*line" \
 # --- Codefix constraints ---
 has "${SKILLS}/codefix/SKILL.md" "Modify CODEREVIEW.md" \
   "codefix: explicitly told not to modify CODEREVIEW.md"
+has "${SKILLS}/codefix/SKILL.md" "Modify CODEREVIEW.md.*BACKLOG.md" \
+  "codefix: explicitly told not to modify BACKLOG.md"
 has "${SKILLS}/codefix/SKILL.md" "Ignore NOTE" \
   "codefix: does not auto-fix NOTE findings"
 has "${SKILLS}/codefix/SKILL.md" "more than 20 lines" \
@@ -1099,6 +1101,8 @@ CR_S4=$(awk '/^## Step 4:/{p=1} /^## Step 5:/{p=0} p' "${SKILLS}/codereview/SKIL
 CR_S6=$(awk '/^## Step 6:/{p=1} /^## Step 6\.5:/{p=0} p' "${SKILLS}/codereview/SKILL.md" | tr -s ' \n' ' ')
 text_has "${CR_S4}" "Search the project's docs .* for what the change renames, removes, or alters" \
   "codereview: Step 4 searches the docs for what the change alters"
+text_has "${CR_S4}" "but not BACKLOG.md or the review-output files" \
+  "codereview: Step 4 doc search leaves BACKLOG.md to spec-backlog-apply.sh"
 text_has "${CR_S4}" "statement this change makes false is a WARN, even in a file the diff does not touch" \
   "codereview: Step 4 makes a falsified doc statement a WARN, in or out of the diff"
 text_has "${CR_S4}" "rule the code was meant to keep, the code is wrong, not the doc" \
