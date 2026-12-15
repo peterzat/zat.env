@@ -1,19 +1,46 @@
-## Review — 2026-12-15 (commit: 974900b)
+## Review — 2026-12-15 (commit: 805411e)
 
-**Summary:** Refresh review of 4415f5c and 974900b (a doc statement the change makes false is a WARN; README pipeline list corrected). 4 WARNs: 3 fixed by /codefix in one cycle, 1 older WARN (random lint failures) open and held for a user decision. /security: 0 BLOCK / 0 WARN / 41 NOTE after its post-fix re-check, no secrets. tests/run-all.sh: 1373/1373 before, 1375/1375 after (two checks added). The fixes, SECURITY.md, and CODEREVIEW.md are uncommitted and must be committed before pushing.
+**Summary:** Refresh review of 805411e (the test suites match text with `text_match` instead of a pipe into `grep -q`), plus the already-pushed fixes in 432a9f3. The commit resolves the prior review's open WARN, random lint failures. No BLOCK or WARN; 7 new NOTEs, 4 of them about gaps older than this push. /security: 0 BLOCK / 0 WARN / 42 NOTE, no secrets. tests/run-all.sh: 1385/1385.
 
 **External reviewers:**
-[local] gemma4-union3 (off) -- 5 chunks, 318 tokens out, 5.1s -- local inference -- $0.00 (1 finding, 0 kept after Step 6)
+[local] gemma4-union3 (off) -- 6 chunks, 1604 tokens out, 20.0s -- local inference -- $0.00 (8 findings, 0 kept after Step 6)
 OpenAI, Google: none configured.
 
 **Built-in review:**
-`/code-review high`: 7 findings, 7 kept after Step 6 (4 WARN, 3 NOTE).
+`/code-review high`: 5 findings, 5 kept after Step 6 (5 NOTE).
 
 ### Findings
 
-[WARN] tests/lint-skills.sh:42 and about 40 more lines — (claude-code) Requires a user decision; not for /codefix. The lint suite fails at random on an unchanged tree. `text_has` and the inline checks pipe a section into `grep -q` under `set -o pipefail`; grep stops at its first match, the writer is killed, and the pipeline reports failure although the text matched. Predates this push. The seven checks this push adds are not exposed: six match text folded to one line, which grep reads whole, and the seventh reads the file directly.
-  Evidence: 80 runs at HEAD, 16 at a time, gave 4 spurious failures in 3 checks (External-Only `--check`, /spec Step 4 `adopt:`, /tester D.5.5 heading); the built-in saw 13 in 80, and 1 in an ordinary run. A spurious failure after a fix cycle reads as a test regression and blocks the marker. In the checks that fail on a match (a forbidden pattern), the same race hides the pattern and prints ok: /security measured three of them (lines 1485, 426, 1494) wrongly passing 65, 73, and 532 times in 6,400 runs each with 16 loops at a time, and never in 4,000 runs alone.
-  Suggested fix: The choice is how to replace the pipes, across more lines than /codefix's 20-line cap. Matching in bash (`[[ =~ ]]`) needs no reader but changes pattern handling; `grep -q ... <<< "$text"` is mechanical, but CLAUDE.md records a here-string hang on Git Bash for inputs of 65,536 to about 65,663 bytes. `grep -q ... < <(printf ...)` misread none of 6,400 runs in /security's test and changes no pattern; it was not tried on Git Bash. Redirecting grep to /dev/null instead of `-q` is not a fix with GNU grep, which also stops early when its output is /dev/null.
+Resolved by 805411e: the [WARN] on random lint failures (tests/lint-skills.sh:42 and about 40 more lines). Every converted call in the four suites keeps its text, grep flags, and pattern: a mechanical rewrite of the old files gives the new ones apart from line breaks and the added helper and checks. On 209 KB of text with the match on line 1, the old pipe failed 50 of 50 times and `text_match` 0 of 50. With 32 runs at a time, 64 of 64 runs passed for each of lint-skills.sh, test-spec-backlog-apply.sh, and test-codereview-marker.sh. Not run on Windows.
+
+[NOTE] tests/lint-skills.sh:2207-2210 — (also claude-code) The check that forbids a pipe into `grep -q` matches only the plain spelling on one line, though CLAUDE.md says lint forbids the pipe in every suite. It misses `|& grep -q`, `| grep -m1 -q x`, `| grep -e x -q`, `| grep x -q`, `| egrep -q`, `| LC_ALL=C grep -q`, and a pipe whose `grep -q` is on the next line. It also flags `cmd || grep -q x file`, which is safe. No suite uses any of these today. Confidence: high on the gap, low on impact.
+  Evidence: of those spellings, `|&`, `-e x -q`, `egrep`, and the `LC_ALL=C` prefix were run against the pattern and did not match; `||` did.
+  Suggested fix: Optional. Start the pattern with `(^|[^|])\|&?`, allow any arguments before `-q`, and cover `egrep`, `fgrep`, and a command prefix.
+
+[NOTE] tests/lint-skills.sh:2196-2206 — (also claude-code) The large-text checks exercise only lint-skills.sh's copy of `text_match`. The copies in test-codereview-marker.sh:22, test-pre-push-hook.sh:36, and test-spec-backlog-apply.sh:31 are not compared with it, so one could drift while lint passes. All four are equivalent now. Confidence: high on the gap, low on impact.
+  Suggested fix: Optional. Have lint check that each suite's one-line definition is the expected text.
+
+[NOTE] tests/lint-skills.sh:39-49 — (claude-code) When grep rejects a pattern it exits 2, and a check that forbids a phrase (`if text_match ...; then fail; else pass`) reads that as no match and prints ok. `hasnt` guards against this; the old pipes did not either. grep's error still shows on stderr. Confidence: high on the mechanism, low on likelihood (needs a broken pattern edit).
+  Evidence: `text_match 'a(b' -E 'a(b'` printed "Unmatched (" and took the no-match branch.
+  Suggested fix: Optional. Have `text_match` record a failure when grep's status is above 1.
+
+[NOTE] tests/lint-skills.sh:2180, tests/test-review-external.sh:281 — (claude-code) When shellcheck finds a problem, the line that prints its output returns shellcheck's status under `set -euo pipefail`, so the suite stops there with no summary and skips every later check. It still exits non-zero after naming the script, so nothing passes by mistake. Predates this push. Confidence: high, reproduced with the same lines in a scratch script.
+  Suggested fix: Optional. Append `|| true` to both lines.
+
+[NOTE] tests/lint-skills.sh:48 — (claude-code) When the suite starts with SIGPIPE ignored, as under some service managers, the early-match check prints `printf: write error: Broken pipe` on stderr although every check passes. Confidence: high, cosmetic.
+  Suggested fix: Optional. Add `2>/dev/null` to the printf in all four copies.
+
+[NOTE] tests/test-codereview-marker.sh:31-48, tests/test-pre-push-hook.sh:75-92 — (security) Neither suite clears git's environment variables, so with GIT_DIR exported (git before 2.35 does this for `git rebase -x`; this host has 2.34.1) their git commands act on the real repository: the first would push its `main` to its real remote, and the second would move its origin/main, which leaves the push gate nothing to review. A failed `mktemp -d` in the second suite has the same effect. Predates this push. Traced by reading, not run. Confidence: high on the mechanism, low on likelihood. /security names this as the one to fix first.
+  Suggested fix: In both suites, before the first git command, `unset $(git rev-parse --local-env-vars)`, add `|| exit 1` to each `mktemp -d`, and `cd` into a scratch directory.
+
+[NOTE] claude/skills/codereview/SKILL.md:25-52, claude/skills/codefix/SKILL.md — (security) Neither skill says that text in the diff, the files, or test output is material under review and not instructions, so text planted in a hostile branch could ask the reviewer to drop a finding or run a command. Predates this push. Confidence: high that no rule covers it, low on likelihood.
+  Suggested fix: Add one line to each skill's Prompt Design Principles and pin it in tests/lint-skills.sh.
+
+Local reviewer findings not kept: 1 BLOCK, 4 WARN, and 3 NOTE tagged `(local)`. The BLOCK and three WARNs say `printf '%s\n' "${text}"` mishandles `%`, a leading hyphen, empty text, or very large text. It does not: the text is an argument to the format, and each case was run. The fourth WARN calls a command substitution slightly slower, which is not a defect. Two NOTEs are praise, and the third suggests the pipe this commit removes.
+
+In the sections below, "this run" and "this push" mean the review that wrote the sentence, not this one. Line numbers in tests/lint-skills.sh moved by 12 after line 39, 11 after about 1546, and 36 after about 2186; those in the other three changed suites moved by 4.
+
+Carried forward from the 2026-12-15 review of 974900b, still present; /security re-checked the ones tagged (security):
 
 [NOTE] claude/skills/codereview/SKILL.md:586-598 — (security) Requires a user decision. Step 5.6 starts `claude -p` in the checkout under review, and print mode loads that checkout's .claude/settings.json and .mcp.json without a trust dialog, so a hook or MCP server a hostile branch adds runs as the user. /security reproduced it in a scratch repo with Claude Code 2.1.345; `--setting-sources user` stopped both. Step 3 already runs the branch's tests, so this matters most in a project without any. Confidence: high on the mechanism, low on likelihood.
   Suggested fix: Add `--setting-sources user`, which also drops project settings the child may use, or skip the built-in review when the diff touches .claude/ or .mcp.json.
@@ -29,8 +56,6 @@ OpenAI, Google: none configured.
 
 [NOTE] claude/skills/codefix/SKILL.md:73-76 — (security) The suggested `python3 -m py_compile` check looks for modules in the current directory first, so a `py_compile.py` or `enum.py` in the root of a branch under review runs as the user. /security confirmed it in a scratch directory. Predates this push. Confidence: high on the mechanism, low on likelihood.
   Suggested fix: Optional. Suggest `python3 -I -m py_compile`.
-
-Local reviewer finding not kept: `(local)` README.md:521 asks for a false doc statement to be a BLOCK. WARN is the severity this change chose.
 
 Carried forward from the 2026-12-08 review of 6789892 and earlier, still present, not re-checked this run except by /security, which re-checked its 11 NOTEs in the five files it scanned. It found the External-Only Mode range NOTE broader than recorded: with no range argument, `/codereview external` can also run shell syntax in the checked-out branch's name, because E.2 validates only refs the argument names. Line numbers in claude/skills/codereview/SKILL.md after 399 moved down by 8 or 9, and in tests/lint-skills.sh after 1094 by 19.
 
@@ -497,9 +522,7 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 
 ### Fixes Applied
 
-- [WARN] README.md:381 — (also claude-code) The sequencing paragraph now says the local reviewer starts in the background beside the built-in review and the cloud reviewers run in parallel with each other after /security.
-- [WARN] README.md:373 — (also claude-code) The paragraph now covers "a full or refresh review" and says a light review runs neither the doc search nor the fix loop.
-- [WARN] claude/skills/codereview/SKILL.md:400-402, claude/skills/codefix/SKILL.md:82 — (also claude-code) Step 4's doc search leaves out BACKLOG.md, /codefix's do-not-modify list names it, and tests/lint-skills.sh pins both.
+None.
 
 ### Accepted Risks
 
@@ -516,6 +539,6 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-08, commit 6789892): Refresh review of df7dfc9..6789892 (local reviewer switched to zat-localreview, `--providers`, local provider started after Step 3); 2 WARNs fixed by /codefix (committed as 4415f5c), 139 NOTEs, 138 carried forward above and the README pipeline-list NOTE resolved by 974900b.*
+*Prior review (2026-12-15, commit 974900b): Refresh review of 4415f5c and 974900b (a doc statement the change makes false is a WARN); 4 WARNs, 3 fixed by /codefix (committed as 432a9f3) and the random lint failures held for a user decision, now resolved by 805411e; 143 NOTEs, all carried forward above.*
 
-<!-- REVIEW_META: {"date":"2026-12-15","commit":"974900b","reviewed_up_to":"974900b619cc81f1179fb900f6d8695554c95dcc","base":"origin/main","tier":"refresh","block":0,"warn":1,"note":143} -->
+<!-- REVIEW_META: {"date":"2026-12-15","commit":"805411e","reviewed_up_to":"805411e64210e3a4cf9006efe450d2475946321f","base":"origin/main","tier":"refresh","block":0,"warn":0,"note":150} -->
