@@ -26,6 +26,10 @@ TOTAL=0
 pass() { TOTAL=$((TOTAL + 1)); printf '  ok   %s\n' "$1"; }
 fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; }
 
+# text_match <text> <grep args...>: true when grep finds a match in <text>.
+# Never pipe into `grep -q` instead: see text_match in lint-skills.sh.
+text_match() { local text="$1"; shift; grep -q "$@" < <(printf '%s\n' "${text}"); }
+
 # Without the check, a failed mktemp left pushd in the caller's directory,
 # and every case ran against that directory's BACKLOG.md.
 TEST_DIR=$(mktemp -d) || exit 1
@@ -91,7 +95,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "delete: exit 0"; else fail "delete: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^DELETED: keep-spec$"; then pass "delete: DELETED line emitted"; else fail "delete: missing DELETED line"; fi
+if text_match "${OUT}" "^DELETED: keep-spec$"; then pass "delete: DELETED line emitted"; else fail "delete: missing DELETED line"; fi
 if ! grep -q "^### keep-spec$" "${BACKLOG}"; then pass "delete: entry removed from file"; else fail "delete: entry still present"; fi
 if grep -q "^### tester-active (ACTIVE" "${BACKLOG}"; then pass "delete: other entries preserved"; else fail "delete: unrelated entry missing"; fi
 
@@ -109,7 +113,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -ne 0 ]]; then pass "delete miss: non-zero exit"; else fail "delete miss: expected non-zero exit"; fi
-if echo "${OUT}" | grep -q "^MISS: delete: does-not-exist"; then pass "delete miss: MISS line on stderr"; else fail "delete miss: missing MISS line"; fi
+if text_match "${OUT}" "^MISS: delete: does-not-exist"; then pass "delete miss: MISS line on stderr"; else fail "delete miss: missing MISS line"; fi
 
 # ============================================================
 echo ""
@@ -125,7 +129,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "adopt: exit 0"; else fail "adopt: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^ANNOTATED: keep-spec (ACTIVE in spec 2026-04-24)$"; then pass "adopt: ANNOTATED line emitted"; else fail "adopt: missing ANNOTATED line"; fi
+if text_match "${OUT}" "^ANNOTATED: keep-spec (ACTIVE in spec 2026-04-24)$"; then pass "adopt: ANNOTATED line emitted"; else fail "adopt: missing ANNOTATED line"; fi
 if grep -q "^### keep-spec (ACTIVE in spec 2026-04-24)$" "${BACKLOG}"; then pass "adopt: heading annotated in file"; else fail "adopt: annotation not present"; fi
 
 # ============================================================
@@ -142,9 +146,9 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "purge-origin: exit 0"; else fail "purge-origin: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^PURGED: tester-one (origin prefix: tester design)$"; then pass "purge-origin: PURGED tester-one"; else fail "purge-origin: missing PURGED tester-one"; fi
-if echo "${OUT}" | grep -q "^PURGED: tester-two (origin prefix: tester design)$"; then pass "purge-origin: PURGED tester-two"; else fail "purge-origin: missing PURGED tester-two"; fi
-if echo "${OUT}" | grep -q "^PURGED: star-bullet (origin prefix: tester design)$"; then pass "purge-origin: PURGED star-bullet (asterisk bullets)"; else fail "purge-origin: missing PURGED star-bullet"; fi
+if text_match "${OUT}" "^PURGED: tester-one (origin prefix: tester design)$"; then pass "purge-origin: PURGED tester-one"; else fail "purge-origin: missing PURGED tester-one"; fi
+if text_match "${OUT}" "^PURGED: tester-two (origin prefix: tester design)$"; then pass "purge-origin: PURGED tester-two"; else fail "purge-origin: missing PURGED tester-two"; fi
+if text_match "${OUT}" "^PURGED: star-bullet (origin prefix: tester design)$"; then pass "purge-origin: PURGED star-bullet (asterisk bullets)"; else fail "purge-origin: missing PURGED star-bullet"; fi
 if ! grep -q "^### tester-one$" "${BACKLOG}"; then pass "purge-origin: tester-one removed from file"; else fail "purge-origin: tester-one still present"; fi
 if ! grep -q "^### tester-two$" "${BACKLOG}"; then pass "purge-origin: tester-two removed from file"; else fail "purge-origin: tester-two still present"; fi
 if ! grep -q "^### star-bullet$" "${BACKLOG}"; then pass "purge-origin: star-bullet removed from file"; else fail "purge-origin: star-bullet still present"; fi
@@ -155,7 +159,7 @@ echo "==> purge-origin: ACTIVE entries preserved even when prefix matches"
 # ============================================================
 
 if grep -q "^### tester-active (ACTIVE in spec 2026-04-20)$" "${BACKLOG}"; then pass "purge-origin: ACTIVE entry preserved"; else fail "purge-origin: ACTIVE entry incorrectly removed"; fi
-if ! echo "${OUT}" | grep -q "tester-active"; then pass "purge-origin: ACTIVE entry not listed as PURGED"; else fail "purge-origin: ACTIVE entry incorrectly listed"; fi
+if ! text_match "${OUT}" "tester-active"; then pass "purge-origin: ACTIVE entry not listed as PURGED"; else fail "purge-origin: ACTIVE entry incorrectly listed"; fi
 
 # ============================================================
 echo ""
@@ -183,7 +187,7 @@ EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "purge-origin CRLF: exit 0"; else fail "purge-origin CRLF: expected exit 0, got ${EC}"; fi
 if grep -q $'^### tester-active (ACTIVE in spec 2026-04-20)\r$' "${BACKLOG}"; then pass "purge-origin CRLF: ACTIVE entry preserved with its CRLF"; else fail "purge-origin CRLF: ACTIVE entry removed"; fi
-if ! echo "${OUT}" | grep -q "tester-active"; then pass "purge-origin CRLF: ACTIVE entry not listed as PURGED"; else fail "purge-origin CRLF: ACTIVE entry listed as PURGED"; fi
+if ! text_match "${OUT}" "tester-active"; then pass "purge-origin CRLF: ACTIVE entry not listed as PURGED"; else fail "purge-origin CRLF: ACTIVE entry listed as PURGED"; fi
 if ! grep -q $'^### tester-one\r$' "${BACKLOG}"; then pass "purge-origin CRLF: non-ACTIVE entry still purged"; else fail "purge-origin CRLF: tester-one still present"; fi
 
 # ============================================================
@@ -207,7 +211,7 @@ popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "CRLF ops: exit 0"; else fail "CRLF ops: expected exit 0, got ${EC}: ${OUT}"; fi
 if ! grep -q $'^### tester-one\r$' "${BACKLOG}"; then pass "CRLF delete: entry removed"; else fail "CRLF delete: entry still present"; fi
 if grep -q '^### tester-two (ACTIVE in spec 2026-05-01)' "${BACKLOG}"; then pass "CRLF adopt: heading annotated"; else fail "CRLF adopt: heading not annotated"; fi
-if echo "${OUT}" | grep -q "^SKIPPED: keep-spec"; then pass "CRLF append: existing heading SKIPPED"; else fail "CRLF append: duplicate not detected"; fi
+if text_match "${OUT}" "^SKIPPED: keep-spec"; then pass "CRLF append: existing heading SKIPPED"; else fail "CRLF append: duplicate not detected"; fi
 if [[ "$(grep -c '^### keep-spec' "${BACKLOG}")" -eq 1 ]]; then pass "CRLF append: no duplicate heading"; else fail "CRLF append: duplicate heading written"; fi
 
 # ============================================================
@@ -224,8 +228,8 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "purge-origin zero-match: exit 0"; else fail "purge-origin zero-match: expected exit 0, got ${EC}"; fi
-if ! echo "${OUT}" | grep -q "^PURGED:"; then pass "purge-origin zero-match: no PURGED lines"; else fail "purge-origin zero-match: unexpected PURGED lines"; fi
-if ! echo "${OUT}" | grep -q "^MISS:"; then pass "purge-origin zero-match: no MISS lines (unlike delete/adopt)"; else fail "purge-origin zero-match: unexpected MISS line"; fi
+if ! text_match "${OUT}" "^PURGED:"; then pass "purge-origin zero-match: no PURGED lines"; else fail "purge-origin zero-match: unexpected PURGED lines"; fi
+if ! text_match "${OUT}" "^MISS:"; then pass "purge-origin zero-match: no MISS lines (unlike delete/adopt)"; else fail "purge-origin zero-match: unexpected MISS line"; fi
 
 # ============================================================
 echo ""
@@ -242,7 +246,7 @@ EC=$?
 popd >/dev/null || exit
 # Empty prefix means no ops in total, script exits 0 before touching file.
 if [[ "${EC}" -eq 0 ]]; then pass "purge-origin empty: exit 0"; else fail "purge-origin empty: expected exit 0, got ${EC}"; fi
-if ! echo "${OUT}" | grep -q "^PURGED:"; then pass "purge-origin empty: no PURGED lines"; else fail "purge-origin empty: unexpected PURGED line (would match everything)"; fi
+if ! text_match "${OUT}" "^PURGED:"; then pass "purge-origin empty: no PURGED lines"; else fail "purge-origin empty: unexpected PURGED line (would match everything)"; fi
 # Verify no entries were purged (all still present).
 if grep -q "^### tester-one$" "${BACKLOG}"; then pass "purge-origin empty: did not touch file"; else fail "purge-origin empty: file was modified"; fi
 
@@ -262,12 +266,12 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "combined: exit 0"; else fail "combined: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^DELETED: keep-spec$"; then pass "combined: delete ran"; else fail "combined: delete missing"; fi
-if echo "${OUT}" | grep -q "^ANNOTATED: tester-one (ACTIVE in spec 2026-04-24)$"; then pass "combined: adopt ran"; else fail "combined: adopt missing"; fi
+if text_match "${OUT}" "^DELETED: keep-spec$"; then pass "combined: delete ran"; else fail "combined: delete missing"; fi
+if text_match "${OUT}" "^ANNOTATED: tester-one (ACTIVE in spec 2026-04-24)$"; then pass "combined: adopt ran"; else fail "combined: adopt missing"; fi
 # tester-one was adopted (ACTIVE), so it should NOT be purged.
 if grep -q "^### tester-one (ACTIVE in spec 2026-04-24)$" "${BACKLOG}"; then pass "combined: adopt protects from purge"; else fail "combined: adopted entry was purged"; fi
 # tester-two has no adopt, should be purged.
-if echo "${OUT}" | grep -q "^PURGED: tester-two"; then pass "combined: purge ran on non-adopted entry"; else fail "combined: purge did not run"; fi
+if text_match "${OUT}" "^PURGED: tester-two"; then pass "combined: purge ran on non-adopted entry"; else fail "combined: purge did not run"; fi
 if ! grep -q "^### tester-two$" "${BACKLOG}"; then pass "combined: tester-two removed"; else fail "combined: tester-two still present"; fi
 
 # ============================================================
@@ -284,7 +288,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "missing file: exit 0"; else fail "missing file: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "BACKLOG.md not found"; then pass "missing file: fall-through message"; else fail "missing file: missing fall-through message"; fi
+if text_match "${OUT}" "BACKLOG.md not found"; then pass "missing file: fall-through message"; else fail "missing file: missing fall-through message"; fi
 
 # ============================================================
 echo ""
@@ -301,8 +305,8 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "multi-prefix: exit 0"; else fail "multi-prefix: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^PURGED: tester-one"; then pass "multi-prefix: purged tester-design match"; else fail "multi-prefix: missing tester purge"; fi
-if echo "${OUT}" | grep -q "^PURGED: keep-spec"; then pass "multi-prefix: purged spec match"; else fail "multi-prefix: missing spec purge"; fi
+if text_match "${OUT}" "^PURGED: tester-one"; then pass "multi-prefix: purged tester-design match"; else fail "multi-prefix: missing tester purge"; fi
+if text_match "${OUT}" "^PURGED: keep-spec"; then pass "multi-prefix: purged spec match"; else fail "multi-prefix: missing spec purge"; fi
 if grep -q "^### tester-active (ACTIVE in spec 2026-04-20)$" "${BACKLOG}"; then pass "multi-prefix: ACTIVE entry still preserved"; else fail "multi-prefix: ACTIVE incorrectly removed"; fi
 
 # ============================================================
@@ -324,7 +328,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "append: exit 0"; else fail "append: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^APPENDED: fresh-rollout$"; then pass "append: APPENDED line emitted"; else fail "append: missing APPENDED line"; fi
+if text_match "${OUT}" "^APPENDED: fresh-rollout$"; then pass "append: APPENDED line emitted"; else fail "append: missing APPENDED line"; fi
 if grep -q "^### fresh-rollout$" "${BACKLOG}"; then pass "append: entry heading in file"; else fail "append: heading not in file"; fi
 if grep -q "brand new entry" "${BACKLOG}"; then pass "append: body in file"; else fail "append: body missing"; fi
 if grep -q "^### keep-spec$" "${BACKLOG}"; then pass "append: preexisting entries untouched"; else fail "append: existing entry lost"; fi
@@ -348,8 +352,8 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "append collision: exit 0"; else fail "append collision: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^SKIPPED: keep-spec"; then pass "append collision: SKIPPED line"; else fail "append collision: missing SKIPPED line"; fi
-if ! echo "${OUT}" | grep -q "^APPENDED: keep-spec"; then pass "append collision: no APPENDED line"; else fail "append collision: should not have appended"; fi
+if text_match "${OUT}" "^SKIPPED: keep-spec"; then pass "append collision: SKIPPED line"; else fail "append collision: missing SKIPPED line"; fi
+if ! text_match "${OUT}" "^APPENDED: keep-spec"; then pass "append collision: no APPENDED line"; else fail "append collision: should not have appended"; fi
 # Count occurrences of "### keep-spec" -- must stay at 1.
 keep_count=$(grep -c "^### keep-spec$" "${BACKLOG}" || true)
 if [[ "${keep_count}" -eq 1 ]]; then pass "append collision: no duplicate heading created"; else fail "append collision: expected 1 keep-spec heading, got ${keep_count}"; fi
@@ -373,7 +377,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "append ACTIVE collision: exit 0"; else fail "append ACTIVE collision: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^SKIPPED: tester-active"; then pass "append ACTIVE collision: SKIPPED line"; else fail "append ACTIVE collision: missing SKIPPED line"; fi
+if text_match "${OUT}" "^SKIPPED: tester-active"; then pass "append ACTIVE collision: SKIPPED line"; else fail "append ACTIVE collision: missing SKIPPED line"; fi
 # Original ACTIVE heading must still be intact.
 if grep -q "^### tester-active (ACTIVE in spec 2026-04-20)$" "${BACKLOG}"; then pass "append ACTIVE collision: ACTIVE heading preserved"; else fail "append ACTIVE collision: ACTIVE heading altered"; fi
 
@@ -399,7 +403,7 @@ if [[ "${EC}" -eq 0 ]]; then pass "append create: exit 0"; else fail "append cre
 if [[ -f "${BACKLOG}" ]]; then pass "append create: BACKLOG.md created"; else fail "append create: file not created"; fi
 if grep -q "^# Backlog$" "${BACKLOG}"; then pass "append create: header written"; else fail "append create: missing # Backlog header"; fi
 if grep -q "^### first-ever-entry$" "${BACKLOG}"; then pass "append create: entry written"; else fail "append create: entry missing"; fi
-if echo "${OUT}" | grep -q "^APPENDED: first-ever-entry$"; then pass "append create: APPENDED line"; else fail "append create: missing APPENDED line"; fi
+if text_match "${OUT}" "^APPENDED: first-ever-entry$"; then pass "append create: APPENDED line"; else fail "append create: missing APPENDED line"; fi
 
 # ============================================================
 echo ""
@@ -417,7 +421,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -ne 0 ]]; then pass "append unterminated: non-zero exit"; else fail "append unterminated: expected non-zero exit"; fi
-if echo "${OUT}" | grep -q "missing end-append"; then pass "append unterminated: error message"; else fail "append unterminated: missing error message"; fi
+if text_match "${OUT}" "missing end-append"; then pass "append unterminated: error message"; else fail "append unterminated: missing error message"; fi
 # File must not have a partial write.
 if ! grep -q "^### dangling$" "${BACKLOG}"; then pass "append unterminated: no partial write"; else fail "append unterminated: partial entry written"; fi
 
@@ -448,12 +452,12 @@ EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "combined purge+append: exit 0"; else fail "combined purge+append: expected exit 0, got ${EC}"; fi
 # Old tester-one was purged (non-ACTIVE), new tester-one appended.
-if echo "${OUT}" | grep -q "^PURGED: tester-one"; then pass "combined purge+append: old tester-one purged"; else fail "combined purge+append: old tester-one not purged"; fi
-if echo "${OUT}" | grep -q "^APPENDED: tester-one$"; then pass "combined purge+append: new tester-one appended"; else fail "combined purge+append: new tester-one not appended"; fi
+if text_match "${OUT}" "^PURGED: tester-one"; then pass "combined purge+append: old tester-one purged"; else fail "combined purge+append: old tester-one not purged"; fi
+if text_match "${OUT}" "^APPENDED: tester-one$"; then pass "combined purge+append: new tester-one appended"; else fail "combined purge+append: new tester-one not appended"; fi
 if grep -q "revised rollout entry" "${BACKLOG}"; then pass "combined purge+append: new body in file"; else fail "combined purge+append: new body missing"; fi
 # ACTIVE entry preserved through purge, append skipped.
 if grep -q "^### tester-active (ACTIVE in spec 2026-04-20)$" "${BACKLOG}"; then pass "combined purge+append: ACTIVE preserved"; else fail "combined purge+append: ACTIVE removed"; fi
-if echo "${OUT}" | grep -q "^SKIPPED: tester-active"; then pass "combined purge+append: duplicate append SKIPPED"; else fail "combined purge+append: duplicate append not skipped"; fi
+if text_match "${OUT}" "^SKIPPED: tester-active"; then pass "combined purge+append: duplicate append SKIPPED"; else fail "combined purge+append: duplicate append not skipped"; fi
 
 # ============================================================
 echo ""
@@ -488,8 +492,8 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "clear: exit 0"; else fail "clear: expected exit 0, got ${EC}"; fi
-if echo "${OUT}" | grep -q "^CLEARED: 2 entries$"; then pass "clear: CLEARED counts entries, not the fenced example"; else fail "clear: wrong or missing CLEARED line: ${OUT}"; fi
-if echo "${OUT}" | grep -q "^BACKLOG.md: 0 entries$"; then pass "clear: trailing count is 0"; else fail "clear: trailing count not 0"; fi
+if text_match "${OUT}" "^CLEARED: 2 entries$"; then pass "clear: CLEARED counts entries, not the fenced example"; else fail "clear: wrong or missing CLEARED line: ${OUT}"; fi
+if text_match "${OUT}" "^BACKLOG.md: 0 entries$"; then pass "clear: trailing count is 0"; else fail "clear: trailing count not 0"; fi
 if grep -q "^This project's own notes" "${BACKLOG}"; then pass "clear: custom header kept"; else fail "clear: custom header lost"; fi
 if grep -q "^### an-example-inside-a-fence$" "${BACKLOG}"; then pass "clear: fenced ### in the header kept"; else fail "clear: fenced ### treated as an entry"; fi
 if ! grep -qE "^### (first|second)" "${BACKLOG}"; then pass "clear: entries removed, ACTIVE included"; else fail "clear: an entry survived"; fi
@@ -541,7 +545,7 @@ MANIFEST
   popd >/dev/null || exit
   if [[ "${EC}" -eq 1 ]]; then pass "clear ${case_name}: exit 1"; else fail "clear ${case_name}: expected exit 1, got ${EC}"; fi
   if cmp -s "${BACKLOG}" "${TEST_DIR}/before.md"; then pass "clear ${case_name}: BACKLOG.md unchanged"; else fail "clear ${case_name}: BACKLOG.md changed"; fi
-  if echo "${OUT}" | grep -q "clear must be the only op"; then pass "clear ${case_name}: error names the rule"; else fail "clear ${case_name}: missing error: ${OUT}"; fi
+  if text_match "${OUT}" "clear must be the only op"; then pass "clear ${case_name}: error names the rule"; else fail "clear ${case_name}: missing error: ${OUT}"; fi
 done
 
 # ============================================================
@@ -567,7 +571,7 @@ EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 1 ]]; then pass "stray end-append: exit 1"; else fail "stray end-append: expected exit 1, got ${EC}"; fi
 if cmp -s "${BACKLOG}" "${TEST_DIR}/before.md"; then pass "stray end-append: BACKLOG.md unchanged"; else fail "stray end-append: BACKLOG.md changed"; fi
-if echo "${OUT}" | grep -q "end-append outside an append block"; then pass "stray end-append: error names the rule"; else fail "stray end-append: missing error: ${OUT}"; fi
+if text_match "${OUT}" "end-append outside an append block"; then pass "stray end-append: error names the rule"; else fail "stray end-append: missing error: ${OUT}"; fi
 
 # ============================================================
 echo ""
@@ -648,7 +652,7 @@ if [[ "$(echo "${OUT}" | grep -c '^PURGED: ')" -eq 1 ]]; then pass "fenced purge
 if [[ "$(grep -c '^```$' "${BACKLOG}")" -eq 2 ]]; then pass "fenced purge: both fence lines kept"; else fail "fenced purge: a fence line was removed"; fi
 if [[ "$(grep -c '^### <short name>$' "${BACKLOG}")" -eq 1 ]]; then pass "fenced purge: fenced example kept, real entry purged"; else fail "fenced purge: fenced example removed or real entry kept"; fi
 if grep -q "^### keep$" "${BACKLOG}"; then pass "fenced purge: unrelated entry kept"; else fail "fenced purge: unrelated entry lost"; fi
-if echo "${OUT}" | grep -q "^BACKLOG.md: 1 entries$"; then pass "fenced purge: trailing count is 1"; else fail "fenced purge: trailing count not 1: ${OUT}"; fi
+if text_match "${OUT}" "^BACKLOG.md: 1 entries$"; then pass "fenced purge: trailing count is 1"; else fail "fenced purge: trailing count not 1: ${OUT}"; fi
 
 fenced_fixture "${BACKLOG}"
 pushd "${TEST_DIR}" >/dev/null || exit
@@ -682,7 +686,7 @@ MANIFEST
 )
 EC=$?
 popd >/dev/null || exit
-if echo "${OUT}" | grep -q "^APPENDED: only-in-fence$"; then pass "fenced append: fenced heading is not a collision"; else fail "fenced append: fenced heading read as a collision: ${OUT}"; fi
+if text_match "${OUT}" "^APPENDED: only-in-fence$"; then pass "fenced append: fenced heading is not a collision"; else fail "fenced append: fenced heading read as a collision: ${OUT}"; fi
 
 # ============================================================
 echo ""
@@ -716,7 +720,7 @@ EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "stray fence delete: exit 0"; else fail "stray fence delete: expected exit 0, got ${EC}"; fi
 if ! grep -q "^### a$" "${BACKLOG}" && grep -q "^### b$" "${BACKLOG}" && grep -q "^### c (ACTIVE in spec 2026-01-02)$" "${BACKLOG}"; then pass "stray fence delete: only the named entry removed"; else fail "stray fence delete: later entries lost or target kept"; fi
-if echo "${OUT}" | grep -q "^BACKLOG.md: 2 entries$"; then pass "stray fence delete: trailing count is 2"; else fail "stray fence delete: trailing count not 2: ${OUT}"; fi
+if text_match "${OUT}" "^BACKLOG.md: 2 entries$"; then pass "stray fence delete: trailing count is 2"; else fail "stray fence delete: trailing count not 2: ${OUT}"; fi
 
 stray_fence_fixture "${BACKLOG}"
 pushd "${TEST_DIR}" >/dev/null || exit
@@ -727,7 +731,7 @@ MANIFEST
 EC=$?
 popd >/dev/null || exit
 if [[ "${EC}" -eq 0 ]]; then pass "stray fence purge: exit 0"; else fail "stray fence purge: expected exit 0, got ${EC}"; fi
-if [[ "$(echo "${OUT}" | grep -c '^PURGED: ')" -eq 1 ]] && echo "${OUT}" | grep -q "^PURGED: a "; then pass "stray fence purge: only the matching entry purged"; else fail "stray fence purge: wrong PURGED lines: ${OUT}"; fi
+if [[ "$(echo "${OUT}" | grep -c '^PURGED: ')" -eq 1 ]] && text_match "${OUT}" "^PURGED: a "; then pass "stray fence purge: only the matching entry purged"; else fail "stray fence purge: wrong PURGED lines: ${OUT}"; fi
 if grep -q "^### b$" "${BACKLOG}"; then pass "stray fence purge: non-matching entry kept"; else fail "stray fence purge: non-matching entry lost"; fi
 if grep -q "^### c (ACTIVE in spec 2026-01-02)$" "${BACKLOG}"; then pass "stray fence purge: ACTIVE entry kept"; else fail "stray fence purge: ACTIVE entry lost"; fi
 
@@ -751,7 +755,7 @@ MANIFEST
 )
 EC=$?
 popd >/dev/null || exit
-if echo "${OUT}" | grep -q "^SKIPPED: c (heading already present)$"; then pass "stray fence append: later heading is a collision"; else fail "stray fence append: later heading not detected: ${OUT}"; fi
+if text_match "${OUT}" "^SKIPPED: c (heading already present)$"; then pass "stray fence append: later heading is a collision"; else fail "stray fence append: later heading not detected: ${OUT}"; fi
 if [[ "$(grep -c '^### c' "${BACKLOG}")" -eq 1 ]]; then pass "stray fence append: no duplicate heading written"; else fail "stray fence append: duplicate heading written"; fi
 
 # ============================================================
@@ -776,7 +780,7 @@ MANIFEST
   EC=$?
   popd >/dev/null || exit
   if [[ "${EC}" -ne 0 ]]; then pass "live symlink: non-zero exit"; else fail "live symlink: expected non-zero exit"; fi
-  if echo "${OUT}" | grep -q "^ERROR: BACKLOG.md is a symlink"; then pass "live symlink: ERROR names the refusal"; else fail "live symlink: no refusal message: ${OUT}"; fi
+  if text_match "${OUT}" "^ERROR: BACKLOG.md is a symlink"; then pass "live symlink: ERROR names the refusal"; else fail "live symlink: no refusal message: ${OUT}"; fi
   if [[ -L "${LINK_DIR}/BACKLOG.md" ]]; then pass "live symlink: link left in place"; else fail "live symlink: link replaced"; fi
   if grep -q "^### secret$" "${OUTSIDE}" && ! grep -q "^### x$" "${OUTSIDE}"; then pass "live symlink: target untouched"; else fail "live symlink: target modified"; fi
 
@@ -807,7 +811,7 @@ MANIFEST
 )
 EC=$?
 popd >/dev/null || exit
-if [[ "${EC}" -ne 0 ]] && echo "${OUT}" | grep -q "not a regular file"; then pass "directory BACKLOG.md: refused"; else fail "directory BACKLOG.md: not refused (exit ${EC}): ${OUT}"; fi
+if [[ "${EC}" -ne 0 ]] && text_match "${OUT}" "not a regular file"; then pass "directory BACKLOG.md: refused"; else fail "directory BACKLOG.md: not refused (exit ${EC}): ${OUT}"; fi
 
 # ============================================================
 echo ""

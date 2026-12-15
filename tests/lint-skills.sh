@@ -36,10 +36,22 @@ hasnt() {
   else fail "$3 [grep error ${rc}: invalid pattern?]"; fi
 }
 
+text_match() {
+  # text_match <text> <grep args...> — true when grep finds a match in <text>.
+  # Never pipe into `grep -q` instead: grep stops at its first match, bash writes
+  # multi-line text one line at a time, and under pipefail a writer killed
+  # mid-text makes the pipeline report failure although the text matched. A
+  # required phrase then failed at random, and a forbidden one passed. Here
+  # grep's status is the only one that counts. Not a here-string, which hung on
+  # Git Bash for some sizes near 64 KB (see the Windows section).
+  local text="$1"; shift
+  grep -q "$@" < <(printf '%s\n' "${text}")
+}
+
 text_has() {
   # text_has <text> <pattern> <label> — has, for a section already cut
   # out of a file (e.g. with awk '/^## Step 4:/{p=1} /^## Step 5:/{p=0} p').
-  if printf '%s\n' "$1" | grep -qE -- "$2"; then pass "$3"; else fail "$3"; fi
+  if text_match "$1" -E -- "$2"; then pass "$3"; else fail "$3"; fi
 }
 
 # --- META field cross-references ---
@@ -405,12 +417,12 @@ CR_S5_START=$(grep -n '^## Step 5: Security Review' "${CR_SKILL}" | head -1 | cu
 CR_S6_START=$(grep -n '^## Step 6: Report' "${CR_SKILL}" | head -1 | cut -d: -f1)
 if [[ -n "${CR_S5_START}" ]] && [[ -n "${CR_S6_START}" ]] && [[ "${CR_S5_START}" -lt "${CR_S6_START}" ]]; then
   CR_S5_BLOCK=$(sed -n "${CR_S5_START},${CR_S6_START}p" "${CR_SKILL}")
-  if printf '%s\n' "${CR_S5_BLOCK}" | grep -qF 'codereview-marker base'; then
+  if text_match "${CR_S5_BLOCK}" -F 'codereview-marker base'; then
     pass "codereview: Step 5/5.5 resolve review base via codereview-marker base"
   else
     fail "codereview: Step 5/5.5 missing codereview-marker base (base unification reverted?)"
   fi
-  if printf '%s\n' "${CR_S5_BLOCK}" | grep -qF 'echo "origin/'; then
+  if text_match "${CR_S5_BLOCK}" -F 'echo "origin/'; then
     fail "codereview: Step 5/5.5 carries inline origin fallback (use codereview-marker base)"
   else
     pass "codereview: Step 5/5.5 has no inline @{upstream}->origin fallback"
@@ -418,12 +430,12 @@ if [[ -n "${CR_S5_START}" ]] && [[ -n "${CR_S6_START}" ]] && [[ "${CR_S5_START}"
   # The security surface comes from `codereview-marker surface`. The inline
   # `git diff --name-only -- ':!*.md'` it replaced saw only unstaged changes
   # (a staged edit skipped the scan) and dropped agent-instruction markdown.
-  if printf '%s\n' "${CR_S5_BLOCK}" | grep -qF 'codereview-marker surface <meta-commit>'; then
+  if text_match "${CR_S5_BLOCK}" -F 'codereview-marker surface <meta-commit>'; then
     pass "codereview: Step 5 lists changes since the last scan via codereview-marker surface"
   else
     fail "codereview: Step 5 missing 'codereview-marker surface <meta-commit>'"
   fi
-  if printf '%s\n' "${CR_S5_BLOCK}" | grep -qF "':!*.md'"; then
+  if text_match "${CR_S5_BLOCK}" -F "':!*.md'"; then
     fail "codereview: Step 5 carries an inline ':!*.md' file list (use codereview-marker surface)"
   else
     pass "codereview: Step 5 has no inline ':!*.md' file list"
@@ -611,7 +623,7 @@ has "${SKIP_SCRIPT}" 'codereview-marker skip-path' \
 # user to investigate (not acknowledge the bypass). grep is line-based
 # so we can't use a multi-line regex; extract the block with awk and
 # verify it actually contains `exit 2`.
-if awk '/HASH_EC.*-ne 0/,/^fi/' "${HOOK}" | grep -q 'exit 2'; then
+if text_match "$(awk '/HASH_EC.*-ne 0/,/^fi/' "${HOOK}")" 'exit 2'; then
   pass "hook: fail-closed branch exists for HASH_EC != 0 (exits 2)"
 else
   fail "hook: fail-closed branch exists for HASH_EC != 0 (exits 2)"
@@ -869,7 +881,7 @@ if [[ $(printf '%s\n' "${SPEC_3F}" | grep -c 'spec-backlog-apply.sh <<') -ge 2 ]
 else
   fail "spec: Step 3f invokes the script by heredoc for both append and clear"
 fi
-if printf '%s\n' "${SPEC_3F}" | grep -q 'rm BACKLOG'; then
+if text_match "${SPEC_3F}" 'rm BACKLOG'; then
   fail "spec: Step 3f does not rm BACKLOG.md"
 else
   pass "spec: Step 3f does not rm BACKLOG.md"
@@ -1235,12 +1247,12 @@ if [[ $(grep -cF -- "${TREE_HASH}" "${CR}") -ge 2 ]] \
 else
   fail "codereview: built-in tree-change readings exclude the review files at launch and collect"
 fi
-if printf '%s\n' "${S56}" | grep -q "do not poll for completion"; then
+if text_match "${S56}" "do not poll for completion"; then
   pass "codereview: Step 5.6 forbids polling for the built-in review"
 else
   fail "codereview: Step 5.6 forbids polling for the built-in review"
 fi
-if printf '%s\n' "${S56}" | grep -q "Do NOT re-run it during"; then
+if text_match "${S56}" "Do NOT re-run it during"; then
   pass "codereview: built-in review is not re-run during the fix loop"
 else
   fail "codereview: built-in review is not re-run during the fix loop"
@@ -1317,35 +1329,35 @@ done
 S55=$(awk '/^## Step 5.5:/{p=1} /^## Step 5.6:/{p=0} p' "${SKILLS}/codereview/SKILL.md")
 has "${SKILLS}/codereview/SKILL.md" "and start the local external reviewer as Step 5.5 describes" \
   "codereview: Step 3 starts the local external reviewer"
-if printf '%s\n' "${S55}" | grep -qF -- "review-external.sh --check --providers local 2>/dev/null && { mktemp /tmp/.claude-local-review-XXXXXX; mktemp /tmp/.claude-local-review-XXXXXX;"; then
+if text_match "${S55}" -F -- "review-external.sh --check --providers local 2>/dev/null && { mktemp /tmp/.claude-local-review-XXXXXX; mktemp /tmp/.claude-local-review-XXXXXX;"; then
   pass "codereview: Step 5.5 starts the local provider only when one is configured"
 else
   fail "codereview: Step 5.5 starts the local provider only when one is configured"
 fi
-if printf '%s\n' "${S55}" | grep -qF -- "| review-external.sh --providers local > <findings-file> 2> <status-file>" \
-  && printf '%s\n' "${S55}" | grep -qF -- "run_in_background"; then
+if text_match "${S55}" -F -- "| review-external.sh --providers local > <findings-file> 2> <status-file>" \
+  && text_match "${S55}" -F -- "run_in_background"; then
   pass "codereview: Step 5.5 runs the local provider in the background into two files"
 else
   fail "codereview: Step 5.5 runs the local provider in the background into two files"
 fi
-if printf '%s\n' "${S55}" | grep -qF -- '| review-external.sh --providers openai,google 2>"${COST_LOG}"'; then
+if text_match "${S55}" -F -- '| review-external.sh --providers openai,google 2>"${COST_LOG}"'; then
   pass "codereview: Step 5.5 runs only the cloud providers synchronously"
 else
   fail "codereview: Step 5.5 runs only the cloud providers synchronously"
 fi
-if printf '%s\n' "${S55}" | grep -qE -- '\| review-external\.sh( 2>|$)'; then
+if text_match "${S55}" -E -- '\| review-external\.sh( 2>|$)'; then
   fail "codereview: every Step 5.5 review-external.sh call names its providers"
 else
   pass "codereview: every Step 5.5 review-external.sh call names its providers"
 fi
-if printf '%s\n' "${S55}" | grep -q "Discard the local provider's output as well" \
-  && printf '%s\n' "${S55}" | grep -q "remove both files without reading them"; then
+if text_match "${S55}" "Discard the local provider's output as well" \
+  && text_match "${S55}" "remove both files without reading them"; then
   pass "codereview: a secret in the diff discards the local provider's output"
 else
   fail "codereview: a secret in the diff discards the local provider's output"
 fi
-if printf '%s\n' "${S55}" | grep -q "do not poll for completion" \
-  && printf '%s\n' "${S55}" | grep -q "Do not read either file before this step"; then
+if text_match "${S55}" "do not poll for completion" \
+  && text_match "${S55}" "Do not read either file before this step"; then
   pass "codereview: the local provider is collected on its notification, not polled or read early"
 else
   fail "codereview: the local provider is collected on its notification, not polled or read early"
@@ -1353,8 +1365,8 @@ fi
 has "${SKILLS}/codereview/SKILL.md" '\[local\] Discarded \(tree' \
   "codereview: local output from a changed tree is discarded and recorded"
 OUTSUM=$(sed -n '/^## Output Summary/,$p' "${SKILLS}/codereview/SKILL.md")
-if printf '%s\n' "${OUTSUM}" | grep -q "configured external reviewer did not deliver a full review" \
-  && printf '%s\n' "${OUTSUM}" | grep -q "^External reviewer: \[local\]"; then
+if text_match "${OUTSUM}" "configured external reviewer did not deliver a full review" \
+  && text_match "${OUTSUM}" "^External reviewer: \[local\]"; then
   pass "codereview: Output Summary names an external reviewer that did not deliver a full review"
 else
   fail "codereview: Output Summary names an external reviewer that did not deliver a full review"
@@ -1440,8 +1452,8 @@ fi
 
 # Step E.1 in the External-Only Mode body invokes the --check pre-flight.
 if [[ -n "${CR_EXTMODE_START}" ]] && [[ -n "${CR_EXTMODE_END}" ]]; then
-  if sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" \
-       | grep -qE 'review-external\.sh --check'; then
+  if text_match "$(sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}")" \
+       -E 'review-external\.sh --check'; then
     pass "codereview: Step E.1 invokes review-external.sh --check"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1458,8 +1470,8 @@ fi
 # sees a commit-summary that mismatches the diff whenever the user-supplied
 # range differs from the branch's upstream.
 if [[ -n "${CR_EXTMODE_START}" ]] && [[ -n "${CR_EXTMODE_END}" ]]; then
-  if sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" \
-       | grep -qE 'review-external\.sh --range'; then
+  if text_match "$(sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}")" \
+       -E 'review-external\.sh --range'; then
     pass "codereview: Step E.4 invokes review-external.sh --range"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1482,7 +1494,7 @@ else
 fi
 text_has "${CR_EXTMODE_BODY}" 'git rev-parse --verify --quiet --end-of-options "<ref>\^\{commit\}"' \
   "codereview: Step E.2 validates refs with rev-parse --verify --end-of-options"
-if printf '%s\n' "${CR_EXTMODE_BODY}" | grep -qE 'git diff <range>'; then
+if text_match "${CR_EXTMODE_BODY}" -E 'git diff <range>'; then
   fail "codereview: no External-Only Mode git diff takes the range without --end-of-options"
 else
   pass "codereview: no External-Only Mode git diff takes the range without --end-of-options"
@@ -1491,8 +1503,8 @@ fi
 # (d) External-Only Mode body does NOT contain `codereview-marker write`
 # (no marker write in external mode) or `/codefix` invocation (no fix loop).
 if [[ -n "${CR_EXTMODE_START}" ]] && [[ -n "${CR_EXTMODE_END}" ]]; then
-  if sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" \
-       | grep -qE 'codereview-marker write'; then
+  if text_match "$(sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}")" \
+       -E 'codereview-marker write'; then
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
     printf '  FAIL codereview: External-Only Mode contains codereview-marker write (must NOT mutate marker)\n'
   else
@@ -1504,12 +1516,12 @@ else
 fi
 
 if [[ -n "${CR_EXTMODE_START}" ]] && [[ -n "${CR_EXTMODE_END}" ]]; then
-  if sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" \
-       | grep -qE '(Skill\(codefix\)|invoke `?/codefix`?[^.])|/codefix'; then
+  if text_match "$(sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}")" \
+       -E '(Skill\(codefix\)|invoke `?/codefix`?[^.])|/codefix'; then
     # Footer says "edit manually or run /codefix" — that's a USER hint, not
     # an invocation. Distinguish by checking for active-voice invocation prose.
-    if sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" \
-         | grep -qE '(invoke `?/codefix`?[^.]|Skill\(codefix\)|/codefix to apply)'; then
+    if text_match "$(sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}")" \
+         -E '(invoke `?/codefix`?[^.]|Skill\(codefix\)|/codefix to apply)'; then
       FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
       printf '  FAIL codereview: External-Only Mode invokes /codefix (must NOT)\n'
     else
@@ -1531,9 +1543,8 @@ fi
 # `grep -z` would do this too, but BSD/macOS `-z` means something else,
 # so `tr` is the portable way to get one-string semantics.)
 if [[ -n "${CR_EXTMODE_START}" ]] && [[ -n "${CR_EXTMODE_END}" ]]; then
-  if sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" \
-       | tr '\n' ' ' \
-       | grep -qE 'did NOT update CODEREVIEW\.md[^.]*push marker[^.]*/codefix'; then
+  if text_match "$(sed -n "${CR_EXTMODE_START},${CR_EXTMODE_END}p" "${CR_SKILL}" | tr '\n' ' ')" \
+       -E 'did NOT update CODEREVIEW\.md[^.]*push marker[^.]*/codefix'; then
     pass "codereview: External-Only Mode footer disclaims CODEREVIEW.md / marker / codefix mutation"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1886,7 +1897,7 @@ TESTER_D6_LINE=$(grep -n '^### Step D\.6: ' "${TESTER}" | head -1 | cut -d: -f1)
 # producer), not only in the general prose. Range tightened to D.5–D.5.5
 # so a literal that drifted into D.5.5 wouldn't accidentally satisfy this.
 if [[ -n "${TESTER_D5_LINE}" ]] && [[ -n "${TESTER_D55_LINE}" ]]; then
-  if sed -n "${TESTER_D5_LINE},${TESTER_D55_LINE}p" "${TESTER}" | grep -q 'tester design YYYY-MM-DD'; then
+  if text_match "$(sed -n "${TESTER_D5_LINE},${TESTER_D55_LINE}p" "${TESTER}")" 'tester design YYYY-MM-DD'; then
     pass "tester: canonical Origin literal present in Step D.5"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1917,7 +1928,7 @@ fi
 if [[ -n "${TESTER_D55_LINE}" ]] && [[ -n "${TESTER_D6_LINE}" ]]; then
   D55_BLOCK=$(sed -n "${TESTER_D55_LINE},${TESTER_D6_LINE}p" "${TESTER}")
   for component in "Signals fingerprint" "Contract shape" "Rollout entry count" "Per-entry overlap" "SPEC tension"; do
-    if printf '%s\n' "${D55_BLOCK}" | grep -qF "${component}"; then
+    if text_match "${D55_BLOCK}" -F "${component}"; then
       pass "tester: D.5.5 names component '${component}'"
     else
       FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1927,7 +1938,7 @@ if [[ -n "${TESTER_D55_LINE}" ]] && [[ -n "${TESTER_D6_LINE}" ]]; then
 
   # Always-on must be explicit so a future revision doesn't gate the
   # checklist behind an opt-in flag.
-  if printf '%s\n' "${D55_BLOCK}" | grep -qE 'always posted|always-on|no flag-gating|no opt-out'; then
+  if text_match "${D55_BLOCK}" -E 'always posted|always-on|no flag-gating|no opt-out'; then
     pass "tester: D.5.5 explicitly states always-on (no flag-gating)"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1936,7 +1947,7 @@ if [[ -n "${TESTER_D55_LINE}" ]] && [[ -n "${TESTER_D6_LINE}" ]]; then
 
   # Flag-not-block on SPEC tension must be explicit so a future revision
   # doesn't silently turn the flag into a gate.
-  if printf '%s\n' "${D55_BLOCK}" | grep -qE 'never block|flag, never block|flag-not-block'; then
+  if text_match "${D55_BLOCK}" -E 'never block|flag, never block|flag-not-block'; then
     pass "tester: D.5.5 SPEC tension explicitly states flag-not-block"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1948,7 +1959,7 @@ if [[ -n "${TESTER_D55_LINE}" ]] && [[ -n "${TESTER_D6_LINE}" ]]; then
   # model has a copy-fillable scaffold rather than only prose. Added after
   # a daydream run where the model collapsed the checklist into the D.7
   # report and skipped the gate entirely.
-  if printf '%s\n' "${D55_BLOCK}" | grep -qF '## Pre-apply checklist'; then
+  if text_match "${D55_BLOCK}" -F '## Pre-apply checklist'; then
     pass "tester: D.5.5 pins the literal '## Pre-apply checklist' heading"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1959,7 +1970,7 @@ if [[ -n "${TESTER_D55_LINE}" ]] && [[ -n "${TESTER_D6_LINE}" ]]; then
   # the checklist is emitted. Without this, the model can interpret "post
   # a fixed-structure block" as "include in your response alongside tool
   # calls" rather than "emit as a standalone message first."
-  if printf '%s\n' "${D55_BLOCK}" | grep -qF 'Do not invoke Edit, Write, or Bash'; then
+  if text_match "${D55_BLOCK}" -F 'Do not invoke Edit, Write, or Bash'; then
     pass "tester: D.5.5 carries the no-tool-call-before-checklist hard gate"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1969,7 +1980,7 @@ if [[ -n "${TESTER_D55_LINE}" ]] && [[ -n "${TESTER_D6_LINE}" ]]; then
   # Text-message framing: the checklist must be emitted as a visible text
   # message, not buried in a multi-tool-call response. The phrase below is
   # what makes that explicit and is paired with the hard gate above.
-  if printf '%s\n' "${D55_BLOCK}" | grep -qF 'as a text message before any further tool call'; then
+  if text_match "${D55_BLOCK}" -F 'as a text message before any further tool call'; then
     pass "tester: D.5.5 frames checklist as a text message before any tool call"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1981,7 +1992,7 @@ fi
 # This is the conditional fifth field appended when the overlap scan flags an
 # entry; the script preserves it verbatim inside the append: body.
 if [[ -n "${TESTER_D5_LINE}" ]] && [[ -n "${TESTER_D55_LINE}" ]]; then
-  if sed -n "${TESTER_D5_LINE},${TESTER_D55_LINE}p" "${TESTER}" | grep -qF 'Coordinate with:'; then
+  if text_match "$(sed -n "${TESTER_D5_LINE},${TESTER_D55_LINE}p" "${TESTER}")" -F 'Coordinate with:'; then
     pass "tester: D.5 template documents conditional 'Coordinate with:' field"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -1991,7 +2002,7 @@ fi
 
 # Why-deferred boilerplate guard lives in D.5 (between D.5 and D.5.5).
 if [[ -n "${TESTER_D5_LINE}" ]] && [[ -n "${TESTER_D55_LINE}" ]]; then
-  if sed -n "${TESTER_D5_LINE},${TESTER_D55_LINE}p" "${TESTER}" | grep -qE 'Why-deferred specificity|boilerplate'; then
+  if text_match "$(sed -n "${TESTER_D5_LINE},${TESTER_D55_LINE}p" "${TESTER}")" -E 'Why-deferred specificity|boilerplate'; then
     pass "tester: D.5 why-deferred gate rejects boilerplate reasons"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -2053,7 +2064,7 @@ has "${TESTER}" 'contract is a minimum' \
 TESTER_D4_LINE=$(grep -n '^### Step D\.4: ' "${TESTER}" | head -1 | cut -d: -f1)
 if [[ -n "${TESTER_D4_LINE}" ]] && [[ -n "${TESTER_D5_LINE}" ]]; then
   D4_BLOCK=$(sed -n "${TESTER_D4_LINE},${TESTER_D5_LINE}p" "${TESTER}")
-  if printf '%s\n' "${D4_BLOCK}" | grep -qE 'in memory|no file write|draft the contract|Draft the contract'; then
+  if text_match "${D4_BLOCK}" -E 'in memory|no file write|draft the contract|Draft the contract'; then
     pass "tester: D.4 has draft-in-memory semantics (no immediate file write)"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -2068,7 +2079,7 @@ fi
 # write at D.4 instead of D.6. "at the bottom of TESTING.md" appearing in D.4
 # was the exact phrase that made D.5.5 dormant in the prior turn.
 if [[ -n "${TESTER_D4_LINE}" ]] && [[ -n "${TESTER_D5_LINE}" ]]; then
-  if printf '%s\n' "${D4_BLOCK}" | grep -qE 'at the bottom of TESTING\.md'; then
+  if text_match "${D4_BLOCK}" -E 'at the bottom of TESTING\.md'; then
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
     printf '  FAIL tester: D.4 contains imperative-write phrase "at the bottom of TESTING.md" (must move to D.6 step 1)\n'
   else
@@ -2082,7 +2093,7 @@ fi
 TESTER_D7_LINE=$(grep -n '^### Step D\.7: ' "${TESTER}" | head -1 | cut -d: -f1)
 if [[ -n "${TESTER_D6_LINE}" ]] && [[ -n "${TESTER_D7_LINE}" ]]; then
   D6_BLOCK=$(sed -n "${TESTER_D6_LINE},${TESTER_D7_LINE}p" "${TESTER}")
-  if printf '%s\n' "${D6_BLOCK}" | grep -qE 'replace everything from that H1'; then
+  if text_match "${D6_BLOCK}" -E 'replace everything from that H1'; then
     pass "tester: D.6 step 1 owns the H1-replace revision-behavior text"
   else
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
@@ -2173,6 +2184,31 @@ else
   echo "  skip (shellcheck not installed)"
 fi
 
+# --- Text matching in the test suites ---
+# A pipe into `grep -q` fails at random under pipefail (see text_match). With
+# 32 runs at a time, 138 of 160 lint runs failed on an unchanged tree. The big
+# text is larger than a 64 KB pipe buffer, so a writer whose reader stops at
+# the first line is always cut off, on every platform.
+
+echo ""
+echo "==> Text matching in the test suites"
+
+BIG_TEXT=$(printf 'line %s\n' {1..20000})
+if text_match "${BIG_TEXT}" -x 'line 1'; then
+  pass "text_match: finds an early match in text larger than a pipe buffer"
+else
+  fail "text_match: finds an early match in text larger than a pipe buffer"
+fi
+if text_match "${BIG_TEXT}" -x 'line 20000' && ! text_match "${BIG_TEXT}" -x 'line 20001'; then
+  pass "text_match: reads to the last line, and reports no match as no match"
+else
+  fail "text_match: reads to the last line, and reports no match as no match"
+fi
+for suite in "${REPO_DIR}/tests"/*.sh; do
+  hasnt "${suite}" '\|[[:space:]]*grep[[:space:]]+(-[A-Za-z]+[[:space:]]+)*(-[A-Za-z]*q|--quiet|--silent)' \
+    "$(basename "${suite}"): no pipe into grep -q (use text_match)"
+done
+
 # --- Skill frontmatter parses ---
 # Claude Code drops a SKILL.md's whole frontmatter when its YAML does not parse
 # (debug log: "failed to parse and was ignored"); the skill then runs inline with
@@ -2193,7 +2229,7 @@ for skill_md in "${SKILLS}"/*/SKILL.md; do
     fail "${name}: SKILL.md has no frontmatter block"
     continue
   fi
-  if printf '%s\n' "${fm}" | grep -qE '^[A-Za-z_-]+:[[:space:]]*[[{]'; then
+  if text_match "${fm}" -E '^[A-Za-z_-]+:[[:space:]]*[[{]'; then
     fail "${name}: a frontmatter value starts with [ or { unquoted (YAML flow syntax; quote it)"
   else
     pass "${name}: no unquoted [ or { frontmatter values"
@@ -2221,13 +2257,13 @@ fi
 # /spec runs inline and stays model-invocable, as it has in practice since
 # 2026-04-10: interview mode needs the conversation, and the plan-mode hook
 # tells the model to run `/spec plan`.
-if frontmatter "${SKILLS}/codereview/SKILL.md" | grep -qx 'context: fork'; then
+if text_match "$(frontmatter "${SKILLS}/codereview/SKILL.md")" -x 'context: fork'; then
   pass "codereview: frontmatter declares context: fork"
 else
   fail "codereview: frontmatter must declare context: fork"
 fi
-if frontmatter "${SKILLS}/spec/SKILL.md" | grep -qx 'context: inline' \
-   && ! frontmatter "${SKILLS}/spec/SKILL.md" | grep -qx 'disable-model-invocation: true'; then
+if text_match "$(frontmatter "${SKILLS}/spec/SKILL.md")" -x 'context: inline' \
+   && ! text_match "$(frontmatter "${SKILLS}/spec/SKILL.md")" -x 'disable-model-invocation: true'; then
   pass "spec: context: inline and model-invocable"
 else
   fail "spec: must declare context: inline and must not set disable-model-invocation"

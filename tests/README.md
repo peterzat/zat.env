@@ -50,6 +50,7 @@ Checks by category:
 | Security guards | `--range` leading-dash rejection, reviewer credential modes, deny-list union, per-provider stdout/stderr capture and own-tag findings demux |
 | Skill frontmatter | Missing required fields (name, description, context) |
 | Shellcheck | Static analysis of every shell script in the repo |
+| Text matching in the test suites | A pipe into `grep -q`, which fails at random under `pipefail`; `text_match` finding early, last, and absent lines in text larger than a pipe buffer |
 
 Target files are checked for existence before grepping. A missing file (renamed skill, path typo) fails loudly rather than silently passing or failing.
 

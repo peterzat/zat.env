@@ -31,6 +31,10 @@ TOTAL=0
 pass() { TOTAL=$((TOTAL + 1)); printf '  ok   %s\n' "$1"; }
 fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; }
 
+# text_match <text> <grep args...>: true when grep finds a match in <text>.
+# Never pipe into `grep -q` instead: see text_match in lint-skills.sh.
+text_match() { local text="$1"; shift; grep -q "$@" < <(printf '%s\n' "${text}"); }
+
 # Invoke the hook with a command string wrapped in a minimal JSON payload.
 # Prints nothing on stdout/stderr; returns the exit code.
 invoke_hook() {
@@ -1390,7 +1394,7 @@ ec=0
 PATH_SANITIZED="$(dirname "$(command -v git)"):$(dirname "$(command -v jq)"):/usr/bin:/bin"
 payload=$(jq -n --arg c "git push" '{tool_name:"Bash", tool_input:{command:$c}, hook_event_name:"PreToolUse"}')
 stderr_out=$(cd "${TEST_REPO}" && export PATH="${PATH_SANITIZED}" && printf '%s' "${payload}" | bash "${HOOK}" 2>&1 >/dev/null) || ec=$?
-if [[ "${ec}" -eq 2 ]] && printf '%s' "${stderr_out}" | grep -q "codereview-marker is unavailable"; then
+if [[ "${ec}" -eq 2 ]] && text_match "${stderr_out}" "codereview-marker is unavailable"; then
   pass "missing codereview-marker: hook exits 2 (fail closed)"
 else
   fail "missing codereview-marker: expected exit 2 with 'codereview-marker is unavailable' stderr, got ec=${ec} stderr=${stderr_out}"
@@ -1437,7 +1441,7 @@ echo "modified" > "${TEST_REPO}/file.txt"
 ec=0
 payload=$(jq -n --arg c $'git push\necho done' '{tool_name:"Bash", tool_input:{command:$c}, hook_event_name:"PreToolUse"}')
 stderr_out=$(cd "${TEST_REPO}" && printf '%s' "${payload}" | PATH="${JQ_SHIM_DIR}/crlf:${PATH}" REAL_JQ="${REAL_JQ}" bash "${HOOK}" 2>&1 >/dev/null) || ec=$?
-if [[ "${ec}" -eq 2 ]] && printf '%s' "${stderr_out}" | grep -q "has not passed /codereview"; then
+if [[ "${ec}" -eq 2 ]] && text_match "${stderr_out}" "has not passed /codereview"; then
   pass "CRLF jq output: a push on a non-final line is still gated"
 else
   fail "CRLF jq output: expected exit 2 (gated), got ec=${ec} stderr=${stderr_out}"
@@ -1477,7 +1481,7 @@ fi
 ec=0
 payload=$(jq -n --arg c "git push" '{tool_name:"Bash", tool_input:{command:$c}, hook_event_name:"PreToolUse"}')
 stderr_out=$(cd "${TEST_REPO}" && printf '%s' "${payload}" | PATH="${JQ_SHIM_DIR}/broken:${PATH}" bash "${HOOK}" 2>&1 >/dev/null) || ec=$?
-if [[ "${ec}" -eq 2 ]] && printf '%s' "${stderr_out}" | grep -q "cannot read the command"; then
+if [[ "${ec}" -eq 2 ]] && text_match "${stderr_out}" "cannot read the command"; then
   pass "jq unavailable: hook exits 2 (fail closed)"
 else
   fail "jq unavailable: expected exit 2 with 'cannot read the command' stderr, got ec=${ec} stderr=${stderr_out}"

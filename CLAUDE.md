@@ -39,6 +39,9 @@ This file is for developers modifying this repo: what each piece is, what must s
 - A PreToolUse `permissionDecision: allow` skips the auto-mode classifier and the permission rules, so an auto-approve hook must make no decision when `permission_mode` is `auto`. `allow-venv-source.sh` does; `tests/test-allow-venv-hook.sh` covers it
 - Registered in `~/.claude/settings.json` by `zat.env-install.sh`
 
+**Test suites** (`tests/*.sh`):
+- Match text held in a variable with `text_match <text> <grep args...>`, never by piping it into `grep -q`. grep stops at its first match, bash writes multi-line text a line at a time, and `pipefail` then reports the killed writer as a failed match. Required phrases failed at random, and checks for forbidden ones passed. Each suite that needs the helper defines its own copy; lint forbids the pipe in every suite and tests the helper
+
 **gitconfig files**:
 - `gitconfig/aliases.gitconfig` uses `[alias]` block — plain git alias syntax
 - `gitconfig/ignore-global` is a plain gitignore file (no ini sections)

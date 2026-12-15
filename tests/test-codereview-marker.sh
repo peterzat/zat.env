@@ -17,6 +17,10 @@ TOTAL=0
 pass() { TOTAL=$((TOTAL + 1)); printf '  ok   %s\n' "$1"; }
 fail() { TOTAL=$((TOTAL + 1)); FAILS=$((FAILS + 1)); printf '  FAIL %s\n' "$1"; }
 
+# text_match <text> <grep args...>: true when grep finds a match in <text>.
+# Never pipe into `grep -q` instead: see text_match in lint-skills.sh.
+text_match() { local text="$1"; shift; grep -q "$@" < <(printf '%s\n' "${text}"); }
+
 WORK_DIR=$(mktemp -d)
 cleanup() { cd /tmp || true; rm -rf "${WORK_DIR}"; }
 trap cleanup EXIT
@@ -72,7 +76,7 @@ echo "==> codereview-marker rejects bad invocation"
 cd "${WORK_DIR}" || exit 1
 err=$("${SCRIPT}" 2>&1 >/dev/null) ; ec=$?
 if [[ "${ec}" -eq 1 ]]; then pass "no subcommand: exit 1"; else fail "no subcommand: expected exit 1 got ${ec}"; fi
-if printf '%s' "${err}" | grep -q "Usage"; then pass "no subcommand: usage on stderr"; else fail "no subcommand: usage missing"; fi
+if text_match "${err}" "Usage"; then pass "no subcommand: usage on stderr"; else fail "no subcommand: usage missing"; fi
 
 err=$("${SCRIPT}" frobnicate 2>&1 >/dev/null) ; ec=$?
 if [[ "${ec}" -eq 1 ]]; then pass "unknown subcommand: exit 1"; else fail "unknown subcommand: expected exit 1 got ${ec}"; fi
@@ -84,7 +88,7 @@ mkdir -p "${NOGIT}"
 cd "${NOGIT}" || exit 1
 err=$("${SCRIPT}" hash 2>&1 >/dev/null) ; ec=$?
 if [[ "${ec}" -eq 1 ]]; then pass "hash outside git: exit 1"; else fail "hash outside git: expected exit 1 got ${ec}"; fi
-if printf '%s' "${err}" | grep -q "not in a git repository"; then pass "hash outside git: stderr names cause"; else fail "hash outside git: stderr missing"; fi
+if text_match "${err}" "not in a git repository"; then pass "hash outside git: stderr names cause"; else fail "hash outside git: stderr missing"; fi
 
 err=$("${SCRIPT}" base 2>&1 >/dev/null) ; ec=$?
 if [[ "${ec}" -eq 1 ]]; then pass "base outside git: exit 1"; else fail "base outside git: expected exit 1 got ${ec}"; fi
@@ -218,7 +222,7 @@ git commit -q -m "review files only"
 
 err=$("${SCRIPT}" hash 2>&1 >/dev/null) ; ec=$?
 if [[ "${ec}" -eq 2 ]]; then pass "empty diff: exit 2"; else fail "empty diff: expected exit 2 got ${ec}"; fi
-if printf '%s' "${err}" | grep -q "no reviewable changes"; then pass "empty diff: stderr names cause"; else fail "empty diff: stderr missing 'no reviewable changes'"; fi
+if text_match "${err}" "no reviewable changes"; then pass "empty diff: stderr names cause"; else fail "empty diff: stderr missing 'no reviewable changes'"; fi
 
 # --- Empty diff: no changes at all -> exit 2 ---
 
@@ -388,10 +392,10 @@ echo "more" >> CLAUDE.md
 out=$("${SCRIPT}" surface) ; ec=$?
 if [[ "${ec}" -eq 0 ]]; then pass "surface: exit 0 with changes"; else fail "surface: expected exit 0 got ${ec}"; fi
 for f in committed.sh staged.py a.txt skills/x/SKILL.md .claude/agents/reviewer.md claude/global-claude.md sub/AGENTS.md CLAUDE.md; do
-  if printf '%s\n' "${out}" | grep -qxF "${f}"; then pass "surface: lists ${f}"; else fail "surface: missing ${f}"; fi
+  if text_match "${out}" -xF "${f}"; then pass "surface: lists ${f}"; else fail "surface: missing ${f}"; fi
 done
 for f in docs/guide.md README.md SECURITY.md; do
-  if printf '%s\n' "${out}" | grep -qxF "${f}"; then fail "surface: should not list ${f}"; else pass "surface: omits ${f}"; fi
+  if text_match "${out}" -xF "${f}"; then fail "surface: should not list ${f}"; else pass "surface: omits ${f}"; fi
 done
 
 # An explicit ref limits the list to changes since that ref.
@@ -404,12 +408,12 @@ if [[ "${out}" == "committed.sh" ]]; then pass "surface <ref>: only changes sinc
 # Untracked files are not pushed and not hashed by the gate, so not listed.
 echo "u" > untracked.sh
 out=$("${SCRIPT}" surface "${SINCE}")
-if printf '%s\n' "${out}" | grep -qxF "untracked.sh"; then fail "surface: should not list untracked files"; else pass "surface: omits untracked files (same scope as the gate)"; fi
+if text_match "${out}" -xF "untracked.sh"; then fail "surface: should not list untracked files"; else pass "surface: omits untracked files (same scope as the gate)"; fi
 out=$("${SCRIPT}" surface "${SCAN_BASE}")
-if printf '%s\n' "${out}" | grep -qxF "committed.sh"; then pass "surface <older ref>: includes earlier commits"; else fail "surface <older ref>: missing committed.sh"; fi
+if text_match "${out}" -xF "committed.sh"; then pass "surface <older ref>: includes earlier commits"; else fail "surface <older ref>: missing committed.sh"; fi
 
 err=$("${SCRIPT}" surface no-such-ref 2>&1 >/dev/null) ; ec=$?
-if [[ "${ec}" -eq 1 ]] && printf '%s' "${err}" | grep -q "cannot resolve"; then pass "surface: unknown ref -> exit 1"; else fail "surface: unknown ref expected exit 1, got ${ec}"; fi
+if [[ "${ec}" -eq 1 ]] && text_match "${err}" "cannot resolve"; then pass "surface: unknown ref -> exit 1"; else fail "surface: unknown ref expected exit 1, got ${ec}"; fi
 
 # A ref beginning with '-' must never reach git as an option.
 err=$("${SCRIPT}" surface "--output=${WORK_DIR}/clobbered" 2>&1 >/dev/null) ; ec=$?
@@ -432,10 +436,10 @@ echo "r" > CODEREVIEW.md; git add CODEREVIEW.md
 echo "n" > untracked.sh
 out=$("${SCRIPT}" uncommitted)
 for f in a.txt staged.sh; do
-  if printf '%s\n' "${out}" | grep -qxF "${f}"; then pass "uncommitted: lists ${f}"; else fail "uncommitted: missing ${f}"; fi
+  if text_match "${out}" -xF "${f}"; then pass "uncommitted: lists ${f}"; else fail "uncommitted: missing ${f}"; fi
 done
 for f in CODEREVIEW.md untracked.sh; do
-  if printf '%s\n' "${out}" | grep -qxF "${f}"; then fail "uncommitted: should not list ${f}"; else pass "uncommitted: omits ${f}"; fi
+  if text_match "${out}" -xF "${f}"; then fail "uncommitted: should not list ${f}"; else pass "uncommitted: omits ${f}"; fi
 done
 H_LOCAL="${WORK_DIR}/case_h_local"
 mkdir -p "${H_LOCAL}" && git -C "${H_LOCAL}" init -q -b main
@@ -451,7 +455,7 @@ mkdir -p sub
 root_hash=$("${SCRIPT}" hash)
 cd sub || exit 1
 out=$("${SCRIPT}" uncommitted)
-if printf '%s\n' "${out}" | grep -qxF "CODEREVIEW.md"; then fail "uncommitted: subdirectory lists root CODEREVIEW.md"; else pass "uncommitted: subdirectory omits root CODEREVIEW.md"; fi
+if text_match "${out}" -xF "CODEREVIEW.md"; then fail "uncommitted: subdirectory lists root CODEREVIEW.md"; else pass "uncommitted: subdirectory omits root CODEREVIEW.md"; fi
 sub_hash=$("${SCRIPT}" hash)
 if [[ -n "${root_hash}" ]] && [[ "${sub_hash}" == "${root_hash}" ]]; then pass "hash: subdirectory matches root"; else fail "hash: subdirectory '${sub_hash}' differs from root '${root_hash}'"; fi
 
