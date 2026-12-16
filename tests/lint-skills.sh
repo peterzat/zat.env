@@ -1152,6 +1152,19 @@ has "${SKILLS}/security/SKILL.md" "traced through code you have read" \
   "security: attack vector must be a traced path"
 has "${SKILLS}/security/SKILL.md" "a theoretical concern without one is not a BLOCK" \
   "security: BLOCK requires a reachable attack vector"
+# zat-hermes lost a real defect this way: an installer's check for a listener
+# read a match as none when the pipe broke. /security was sure of the mechanism
+# and rated it a NOTE for low likelihood; /codefix ignores NOTEs, so it was
+# carried, then trimmed, and two more installers copied the pattern.
+SEC_S4=$(awk '/^## Step 4:/{p=1} /^## Step 5:/{p=0} p' "${SKILLS}/security/SKILL.md" | tr -s ' \n' ' ')
+text_has "${SEC_S4}" "\*\*WARN\*\* — [^*]*a security check that passes when it cannot know" \
+  "security: WARN definition includes a check that passes when it cannot know"
+text_has "${SEC_S4}" "a low chance of triggering does not make it a NOTE" \
+  "security: low likelihood does not lower a check that cannot know"
+text_has "${SEC_S4}" "Confidence is whether the defect is real, not how often it would trigger" \
+  "security: NOTE's confidence is about the defect, not its likelihood"
+text_has "${SEC_S4}" "reads its whole input and misses some cases is not this kind" \
+  "security: an incomplete check is not a check that cannot know"
 has "${SKILLS}/security/SKILL.md" "reported as skipped, never as \"no issues\.\"" \
   "security: skipped dimensions are reported as skipped"
 has "${SKILLS}/security/SKILL.md" "^### Coverage$" \
@@ -2201,14 +2214,15 @@ else
   echo "  skip (shellcheck not installed)"
 fi
 
-# --- Text matching in the test suites ---
+# --- Text matching in the suites and scripts ---
 # A pipe into `grep -q` fails at random under pipefail (see text_match). With
 # 32 runs at a time, 138 of 160 lint runs failed on an unchanged tree. The big
 # text is larger than a 64 KB pipe buffer, so a writer whose reader stops at
-# the first line is always cut off, on every platform.
+# the first line is always cut off, on every platform. The scripts are held to
+# the same rule: there a negated pipe reads a match as none.
 
 echo ""
-echo "==> Text matching in the test suites"
+echo "==> Text matching in the suites and scripts"
 
 BIG_TEXT=$(printf 'line %s\n' {1..20000})
 if text_match "${BIG_TEXT}" -x 'line 1'; then
@@ -2246,6 +2260,13 @@ if [[ -z "${missed}" ]]; then
 else
   fail "the pattern for a pipe into grep -q knows its spellings:${missed}"
 fi
+
+for script in "${REPO_DIR}/hooks"/*.sh "${REPO_DIR}/bin"/* \
+              "${REPO_DIR}/hw-bootstrap.sh" "${REPO_DIR}/zat.env-install.sh"; do
+  [[ -f "${script}" ]] || continue
+  hasnt "${script}" "${PIPED_GREP_Q}" \
+    "$(basename "${script}"): no pipe into grep -q (read it with < <(...))"
+done
 
 # The other suites' copies of text_match are one line, the same in each.
 read -r TEXT_MATCH_COPY <<'EOF'

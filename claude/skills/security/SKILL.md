@@ -139,9 +139,20 @@ Classify findings:
   vulnerabilities, missing auth on sensitive endpoints. Requires a reachable attack
   vector: a theoretical concern without one is not a BLOCK.
 - **WARN** — Defense-in-depth gaps, which are WARN rather than BLOCK. Missing input
-  validation, unpinned deps with known CVEs, overly broad permissions.
+  validation, unpinned deps with known CVEs, overly broad permissions, a security
+  check that passes when it cannot know (below).
 - **NOTE** — Hardening suggestions. Security headers, CSP policies, rate limiting
   recommendations, and findings you are not confident in. Informational only.
+  Confidence is whether the defect is real, not how often it would trigger.
+
+**A security check that passes when it cannot know is a WARN.** This is a guard,
+probe, or alert that reads a failed command, missing input, or output cut short as
+a pass: a negated pipe into `grep -q` under `pipefail`, or an alert that reports
+no events because it could not open the log. Nobody sees it fail, so a low chance
+of triggering does not make it a NOTE; when one short command can measure that
+chance, run it and give the number. Its attack vector is what it would let through
+unseen. A check that reads its whole input and misses some cases is not this kind:
+rate that one by what gets past it.
 
 Format each finding:
 ```

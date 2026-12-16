@@ -75,9 +75,11 @@ done
 git config --global user.email "${GIT_EMAIL}"
 git config --global core.excludesfile "$(winpath "${REPO_DIR}/gitconfig/ignore-global")"
 
-# include.path supports multiple values; only add if not already present
+# include.path supports multiple values; only add if not already present. Not a
+# pipe: grep stops at its match, and under pipefail a git killed mid-write would
+# make a path that is there read as missing.
 ALIASES_INCLUDE="$(winpath "${REPO_DIR}/gitconfig/aliases.gitconfig")"
-if ! git config --global --get-all include.path | grep -qF "${ALIASES_INCLUDE}"; then
+if ! grep -qF -- "${ALIASES_INCLUDE}" < <(git config --global --get-all include.path); then
   git config --global --add include.path "${ALIASES_INCLUDE}"
 fi
 
