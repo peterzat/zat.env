@@ -54,7 +54,7 @@ rejected. Read before drafting a new SPEC.md; swept at turn close.
 
 ### push-gate-net-diff-secret
 - **One-line description:** The push gate and `/codereview` see only the net diff against the base, so a secret committed and then deleted inside the pushed range is pushed in history but never reviewed. Have `/security` (or a deterministic check) scan the per-commit diffs of the pushed range for secret patterns.
-- **Why deferred:** It needs a commit and a later deleting commit in the same unpushed range, and `/security` full audits already check git history for credential-handling files. Reported by a /security run during the 2026-10-02 /security-review measurement.
+- **Why deferred:** It needs a commit and a later deleting commit in the same unpushed range. Full audits search all of history since 2026-12-16, but one almost never precedes a push (766 of 804 recorded scans were path-scoped), so that covers it only after the fact. In 19 of 685 pairs of consecutive scans a file changed and changed back, none holding a key pattern. Two fixes found the key on scratch copies (SECURITY.md, 2026-12-16): `codereview-marker surface` also lists every file a commit in the range touched, which changes it for all callers, or `/security` searches the range once with no file list, which does nothing when the scan is skipped. Reported by a /security run during the 2026-10-02 /security-review measurement.
 - **Revisit criteria:** A secret is found in pushed history that a review passed over, OR the gate starts reviewing per-commit diffs for another reason.
 - **Origin:** ad-hoc (security-review measurement 2026-10-02)
 
@@ -118,3 +118,21 @@ rejected. Read before drafting a new SPEC.md; swept at turn close.
 - **Why deferred:** None of the 18 repositories on the dev box is in any of these states, each needs an unusual command or setup, and the sudo fix refuses two reviewed spellings ("sudo git push origin tag v1.1", "sudo git push -o ci.skip origin main"). Three fix cycles on this function on 2026-12-16 each turned up rarer cases, so the next change should settle the whole lookup at once.
 - **Revisit criteria:** A push is seen passing or refused through one of these cases, OR a repository that is pushed with sudo adopts zat.env, OR _has_unreadable_refs or push_sends_commits_outside_head is edited for another reason.
 - **Origin:** CODEREVIEW.md (2026-12-16 WARN and NOTEs on hooks/pre-push-codereview.sh)
+
+### marker-bound-to-reviewed-tree
+- **One-line description:** "codereview-marker write" (bin/codereview-marker) hashes the tree as it is when a review ends, and nothing compares it with the tree the review read, so a commit or edit made while /codereview runs goes out under the marker unreviewed. Candidate fix: /codereview Step 2 and each Step 7 re-review take "codereview-marker hash" before reading, Step 8 passes the last one to "write", and "write" refuses a mismatch. Tried on a scratch copy; it still writes the marker when the reviewed change was only committed.
+- **Why deferred:** It changes the gate's contract in the script, the skill, lint, CLAUDE.md, hooks/README.md, and three tests, so it deserves its own change and review. Requiring the hash is the stronger form; an optional one is bypassed by a run that leaves it out.
+- **Revisit criteria:** Next change to the push gate or the marker, and ahead of the other gate entries: at least 7 of 374 past reviews on the dev box had a commit land before the marker was written, and one of them never saw it. OR a push is found to hold a commit its review did not read.
+- **Origin:** CODEREVIEW.md (2026-12-16 WARN on bin/codereview-marker)
+
+### security-scan-record-gaps
+- **One-line description:** Two ways /codereview Step 5 (claude/skills/codereview/SKILL.md) trusts SECURITY_META too far. After a hand-run /security on one file and one more commit, it sends only the newly changed files and never checks that the last scan covered the rest of the push. And a scan of uncommitted fixes records only HEAD's commit, so when the user discards a fix, the next review takes the flawed committed code as scanned and reviewed. Candidate fixes: also send every file in "codereview-marker surface" that scanned_files lacks; and record the commit "git stash create" prints in both footers.
+- **Why deferred:** Low likelihood on the dev box's history: 1 of 654 /security calls was such a hand-run scan, and 1 of 1,096 files in post-fix scans may have had its fix dropped. The first fix rescans files at max effort; the second adds a META field that /pr and refresh detection must ignore.
+- **Revisit criteria:** An unscanned file or a discarded fix is found in a push, OR SECURITY_META or REVIEW_META gains a field for another reason, OR marker-bound-to-reviewed-tree is picked up, since both record the tree a review read.
+- **Origin:** CODEREVIEW.md (2026-12-16 WARNs on claude/skills/codereview/SKILL.md)
+
+### strategy-skill-wording-fixes
+- **One-line description:** Three small text fixes from the 2026-12-16 review. /tester keeps its "run from the top level" rule in Step 1, which a design run skips, so from a subdirectory Step D.6 can take an uncommitted BACKLOG.md for a clean one and recommend a "git checkout" that discards it: move the rule to Step 0, and tester:1 to tester:0 in tests/lint-skills.sh. The /architect setup trial should clone with --no-hardlinks, since a chmod in a local clone reaches the original's object files, and should report a failure caused by the cleared environment as not judged.
+- **Why deferred:** Found when the review had used its three fix cycles. Each is one sentence, but a skill edit needs a full review, and 6 of 1,391 skill runs on the dev box started below a top level, none of them /tester.
+- **Revisit criteria:** Next edit to either skill for any reason, OR a /tester design run recommends discarding uncommitted work, OR an /architect trial changes the project it cloned.
+- **Origin:** CODEREVIEW.md (2026-12-16 WARN on claude/skills/tester/SKILL.md, NOTEs on claude/skills/architect/SKILL.md)
