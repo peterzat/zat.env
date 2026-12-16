@@ -947,6 +947,8 @@ for cmd in \
   'env GIT_DIR=/tmp/other/.git git push' \
   'GIT_WORK_TREE=/tmp/other git push' \
   'GIT_COMMON_DIR=/tmp/other/.git git push' \
+  'GIT_OBJECT_DIRECTORY=/tmp/other/objects git push origin v9.9' \
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/other/objects git push origin v9.9' \
   'env --chdir=/tmp/other git push' \
   'sudo -D5 git push'; do
   expect_in_repo "${cmd}" 2 "redirecting prefix refused: ${cmd}" "cannot tell which repo"
@@ -1029,6 +1031,18 @@ teardown_test_repo
 setup_test_repo
 printf '%040d\n' 1 > "${TEST_REPO}/.git/refs/tags/v8.0"
 expect_in_repo 'git push --tags' 2 "--tags with a tag git cannot read: not passed as tag-only"
+expect_in_repo 'git push origin v8.0' 2 "a tag git cannot read, by name: not passed as tag-only" "the review cannot cover"
+teardown_test_repo
+
+# A remote-tracking ref on a missing object makes rev-list fail, which read as
+# "nothing unpushed".
+setup_test_repo
+echo "unreviewed" > "${TEST_REPO}/file.txt"
+git -C "${TEST_REPO}" commit -q -am "unreviewed"
+git -C "${TEST_REPO}" tag v9.0
+printf '%040d\n' 1 > "${TEST_REPO}/.git/refs/remotes/origin/gone"
+expect_in_repo 'git push origin v9.0' 2 "unreviewed tag refused when rev-list fails" "the review cannot cover"
+expect_in_repo 'git push --tags' 2 "--tags refused when rev-list fails" "the review cannot cover"
 teardown_test_repo
 
 # Annotated tags on commits still pass.
@@ -1432,6 +1446,67 @@ if [[ "${ec}" -eq 0 ]]; then
 else
   fail "outside any repo: expected exit 0, got ${ec}"
 fi
+
+# Any git failure used to read as "not in a repo". A git that cannot run stands in
+# for one missing from PATH: the hook sees exit 127 and no output either way.
+setup_test_repo
+echo "unreviewed" > "${TEST_REPO}/file.txt"
+git -C "${TEST_REPO}" commit -q -am "unreviewed"
+git -C "${TEST_REPO}" tag v1.0
+NO_GIT_BIN=$(mktemp -d) || exit 1
+printf '#!/bin/sh\nexit 127\n' > "${NO_GIT_BIN}/git"
+chmod +x "${NO_GIT_BIN}/git"
+SAVED_PATH="${PATH}"
+for cmd in 'git push origin main' 'git push origin v1.0' 'git push --tags'; do
+  PATH="${NO_GIT_BIN}:${PATH}"
+  expect_in_repo "${cmd}" 2 "git cannot run: ${cmd} refused" "Refusing to push"
+  PATH="${SAVED_PATH}"
+  # No user or system config, so a safe.directory entry there cannot help.
+  export GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  expect_in_repo "${cmd/git push/git -c safe.directory=* push}" 2 "repo owned by another account: ${cmd} refused" "Refusing to push"
+  unset GIT_TEST_ASSUME_DIFFERENT_OWNER GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
+done
+rm -rf "${NO_GIT_BIN}"
+teardown_test_repo
+
+# git also says "not a git repository" of a repo it cannot open. An empty .git
+# stands in for an unreadable one, which root could still read.
+setup_test_repo
+mv "${TEST_REPO}/.git" "${TEST_REPO}/moved"
+mkdir -p "${TEST_REPO}/.git" "${TEST_REPO}/sub/dir"
+expect_in_repo 'sudo git push origin main' 2 "repo git cannot open refused" "Refusing to push"
+expect_in_repo 'git -C sub/dir push origin main' 2 "repo git cannot open refused from a subdirectory" "Refusing to push"
+teardown_test_repo
+
+# A bare repo has no .git entry. An empty HEAD stands in for an unreadable one.
+setup_test_repo
+BARE_REPO=$(mktemp -d) || exit 1
+mkdir "${BARE_REPO}/objects" "${BARE_REPO}/refs"
+: > "${BARE_REPO}/HEAD"
+expect_in_repo "sudo git -C ${BARE_REPO} push origin main" 2 "bare repo git cannot open refused" "Refusing to push"
+rm -rf "${BARE_REPO}"
+teardown_test_repo
+
+# A ref only root can read looks missing to the hook, but sudo git push sends it.
+# Root reads any file, and NTFS ignores chmod, so neither can set this up.
+setup_test_repo
+git -C "${TEST_REPO}" checkout -q -b feature
+echo "unreviewed" > "${TEST_REPO}/file.txt"
+git -C "${TEST_REPO}" commit -q -am "unreviewed"
+git -C "${TEST_REPO}" tag v9.1
+git -C "${TEST_REPO}" checkout -q main
+chmod 000 "${TEST_REPO}/.git/refs/tags/v9.1" "${TEST_REPO}/.git/refs/heads/feature"
+if [[ -r "${TEST_REPO}/.git/refs/tags/v9.1" ]]; then
+  echo "  skip unreadable refs: this account can read them anyway"
+else
+  expect_in_repo 'sudo git push origin v9.1' 2 "unreadable tag refused" "Refusing to push"
+  expect_in_repo 'sudo git push origin feature' 2 "unreadable branch refused" "Refusing to push"
+  chmod 600 "${TEST_REPO}/.git/refs/tags/v9.1" "${TEST_REPO}/.git/refs/heads/feature"
+  git -C "${TEST_REPO}" pack-refs --all
+  chmod 000 "${TEST_REPO}/.git/packed-refs"
+  expect_in_repo 'sudo git push origin v9.1' 2 "unreadable packed-refs refused" "Refusing to push"
+fi
+teardown_test_repo
 
 # ============================================================
 echo ""

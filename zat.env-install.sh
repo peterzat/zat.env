@@ -204,8 +204,14 @@ chmod 600 "${REVIEWER_ENV}"
 echo "==> Merging permissions and hooks into ${CLAUDE_DIR}/settings.json"
 SETTINGS_FILE="${CLAUDE_DIR}/settings.json"
 
-if [[ ! -f "${SETTINGS_FILE}" ]]; then
+# jq prints nothing and exits 0 for an empty file, so start a blank one as {} and
+# stop on anything else that is not one object. Each rewrite below is
+# `jq ... ; mv`, not `&& mv`: set -e ignores a failure on the left of &&.
+if [[ ! -f "${SETTINGS_FILE}" ]] || ! grep -q '[^[:space:]]' "${SETTINGS_FILE}"; then
   echo '{}' > "${SETTINGS_FILE}"
+elif ! jq -es 'length == 1 and (.[0] | type == "object")' "${SETTINGS_FILE}" >/dev/null; then
+  echo "ERROR: ${SETTINGS_FILE} is not a JSON object. Fix it, then re-run."
+  exit 1
 fi
 
 # Seed effort to xhigh only when unset, so a level chosen with /effort survives
@@ -223,7 +229,7 @@ fi
 # a release ships. Homebrew, apt, dnf, and apk pick the channel by package, so
 # the setting does nothing there.
 EFFORT_MODELS='["claude-opus-5-5","claude-fable-5-2"]'
-jq --argjson models "${EFFORT_MODELS}" '.effortLevel //= "xhigh" | reduce $models[] as $m (.; .modelSettings[$m].effortLevel //= "xhigh") | .autoUpdatesChannel //= "stable" | .showThinkingSummaries = true' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+jq --argjson models "${EFFORT_MODELS}" '.effortLevel //= "xhigh" | reduce $models[] as $m (.; .modelSettings[$m].effortLevel //= "xhigh") | .autoUpdatesChannel //= "stable" | .showThinkingSummaries = true' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    effortLevel: $(jq -r '.effortLevel' "${SETTINGS_FILE}"), per model: $(jq -r --argjson models "${EFFORT_MODELS}" '[$models[] as $m | "\($m)=\(.modelSettings[$m].effortLevel)"] | join(" ")' "${SETTINGS_FILE}" | tr -d '\r'), autoUpdatesChannel: $(jq -r '.autoUpdatesChannel' "${SETTINGS_FILE}"), showThinkingSummaries on"
 
 # Turn off claude.ai skill and plugin sync only when unset. With sync on, a
@@ -237,7 +243,7 @@ echo "    effortLevel: $(jq -r '.effortLevel' "${SETTINGS_FILE}"), per model: $(
 # ~/.claude/skills/ or ~/.claude/plugins/). Anthropic's document skills and
 # skill-creator come back from a pinned commit of Anthropic's GitHub repo; see
 # "Anthropic's skills, pinned" below.
-jq '.syncClaudeAiSkills //= false | .syncClaudeAiPlugins //= false' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+jq '.syncClaudeAiSkills //= false | .syncClaudeAiPlugins //= false' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    syncClaudeAiSkills: $(jq -r '.syncClaudeAiSkills' "${SETTINGS_FILE}"), syncClaudeAiPlugins: $(jq -r '.syncClaudeAiPlugins' "${SETTINGS_FILE}") (set both to true to keep claude.ai sync)"
 
 # Allow list is replaced wholesale on each install to prevent
@@ -295,7 +301,7 @@ jq '
     ],
     "deny": $deny
   } + ($old | {ask, disableBypassPermissionsMode, disableAutoMode, blockReadsOutsideWorkingDirectories, blockWritesOutsideWorkingDirectories} | with_entries(select(.value != null))))
-' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Set permissions (defaultMode, allow list reset, deny list merged; ask, disableBypassPermissionsMode, disableAutoMode, blockReadsOutsideWorkingDirectories, blockWritesOutsideWorkingDirectories preserved)"
 
 # In auto mode, send every shell command through the classifier
@@ -304,7 +310,7 @@ echo "    Set permissions (defaultMode, allow list reset, deny list merged; ask,
 # such as Bash(*); if a rule such as Bash(git *) counts as narrow, a force push
 # or `gh repo delete` would otherwise skip the check. The allow list still
 # cuts prompts in the other permission modes. Other autoMode keys are left alone.
-jq '.autoMode.classifyAllShell = true' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+jq '.autoMode.classifyAllShell = true' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Set autoMode.classifyAllShell (auto mode classifies every shell command)"
 
 # Windows: Bash (Git Bash) is the only shell tool. Claude Code there also has a
@@ -313,7 +319,7 @@ echo "    Set autoMode.classifyAllShell (auto mode classifies every shell comman
 # for the session; this keeps that true if the deny list ever empties, and
 # makes it a decision rather than a side effect. Linux and macOS are untouched.
 if [[ "${PLATFORM}" == "windows" ]]; then
-  jq '.env.CLAUDE_CODE_USE_POWERSHELL_TOOL = "0"' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+  jq '.env.CLAUDE_CODE_USE_POWERSHELL_TOOL = "0"' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
   echo "    Set env.CLAUDE_CODE_USE_POWERSHELL_TOOL=0 (Bash is the only shell tool)"
 fi
 
@@ -335,7 +341,7 @@ for event in PreToolUse PostToolUse SessionStart; do
       jq --arg pattern "${basename_script}" "
         .hooks.${event} = [.hooks.${event}[] | select(.hooks | map(.command // \"\" | test(\$pattern)) | any | not)] |
         if (.hooks.${event} // []) == [] then del(.hooks.${event}) else . end
-      " "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+      " "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
       echo "    Removed stale hook: ${basename_script}"
     fi
   done < <(jq -r ".hooks.${event} // [] | .[].hooks[]? | .command // empty" "${SETTINGS_FILE}" 2>/dev/null | tr -d '\r')
@@ -381,7 +387,7 @@ jq --arg cmd "${HOOK_COMMAND}" '
       "hooks": [{ "type": "command", "command": $cmd, "timeout": 30 }]
     }
   ]
-' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Added pre-push hook (Bash, Monitor, and PowerShell)"
 
 # Remove any existing allow-venv-source entry, then add the current version.
@@ -398,7 +404,7 @@ jq --arg cmd "${VENV_HOOK_COMMAND}" '
       "timeout": 5
     }]
   }]
-' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Added venv-source auto-approve hook"
 
 # Remove any existing post-tool-exit-plan-mode entry, then add the current version.
@@ -416,7 +422,7 @@ jq --arg cmd "${PLAN_EXIT_HOOK_COMMAND}" '
       "timeout": 5
     }]
   }]
-' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Added post-ExitPlanMode /spec plan reminder hook"
 
 # Remove any existing session-start-upstream entry, then add the current
@@ -438,7 +444,7 @@ jq --arg cmd "${UPSTREAM_HOOK_COMMAND}" '
       "timeout": 15
     }]
   }]
-' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp" && mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
+' "${SETTINGS_FILE}" > "${SETTINGS_FILE}.tmp"; mv "${SETTINGS_FILE}.tmp" "${SETTINGS_FILE}"
 echo "    Added session-start upstream check (git config zat.fetchOnStart false turns it off per repo)"
 
 # --- Anthropic's skills, pinned ---

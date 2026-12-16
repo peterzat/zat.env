@@ -321,7 +321,9 @@ capture:
   processes only, never the machine's clock. A failure is a defect, reported
   with the date it starts. The method can fail tests by itself, because file
   times and some child processes may keep the real time, so report a test
-  whose failure you cannot tie to the date as not judged.
+  whose failure you cannot tie to the date as not judged. The limit in "What
+  fails today" applies here too: judge a test that would cross it from the
+  code and config, and say which.
 
 Record a one-line signals fingerprint you can reference when explaining
 the contract to the user.

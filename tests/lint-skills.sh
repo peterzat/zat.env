@@ -526,8 +526,14 @@ has "${HOOK}" 'OUTSIDE_REF=\$\(push_sends_commits_outside_head' \
   "hook: refuses a ref with commits outside HEAD and the remote-tracking refs"
 has "${HOOK}" '_refspec_is_tag_only "\$\{r\}"' \
   "hook: a refspec needs more than a tag-like name to skip the gate"
-has "${HOOK}" 'rev-parse --git-dir >/dev/null' \
+has "${HOOK}" 'this push targets a repo with no working tree' \
   "hook: refuses a repo with no working tree instead of reading it as not a repo"
+has "${HOOK}" 'LC_ALL=C git rev-parse --git-dir' \
+  "hook: only git's own \"not a git repository\" reads as not a repo"
+has "${HOOK}" 'not a git repository \(or any"\* \]\] && ! _has_git_entry_above; then exit 0' \
+  "hook: a .git entry on the way up refuses a repo git cannot open"
+has "${HOOK}" 'if _has_unreadable_refs; then' \
+  "hook: refuses a repo with refs it cannot read"
 
 # Hook: the push-detection walk must handle git-level options that take
 # separate arguments. If any of these are missing from the case block,
@@ -809,6 +815,16 @@ has "${INSTALL}" '"matcher": "ExitPlanMode"' \
 # and the register block both find the same script
 has "${INSTALL}" "post-tool-exit-plan-mode.sh" \
   "install: references post-tool-exit-plan-mode.sh by name"
+
+# With an unreadable settings.json the installer reported success and installed
+# no gate: jq prints nothing for an empty file, and set -e ignores a failed
+# `jq ... && mv`.
+has "${INSTALL}" "! grep -q '\[\^\[:space:\]\]' \"\\$\{SETTINGS_FILE\}\"" \
+  "install: an empty or blank settings.json starts as {}"
+has "${INSTALL}" '^elif ! jq -es .length == 1 and \(\.\[0\] \| type == "object"\). "\$\{SETTINGS_FILE\}"' \
+  "install: stops when settings.json is not one JSON object"
+hasnt "${INSTALL}" 'SETTINGS_FILE\}\.tmp" *&&' \
+  "install: a failed settings.json rewrite ends the run"
 
 # The install script uses PostToolUse (not PreToolUse) for the plan hook
 has "${INSTALL}" '\.hooks\.PostToolUse.*post-tool-exit-plan-mode' \
@@ -1232,6 +1248,10 @@ text_has "${AR_FLAT}" "Before rating such a finding HIGH, check the source itsel
   "architect: checks the source before a HIGH on an outside fact"
 text_has "${AR_FLAT}" "no live service, no real credentials, no system install" \
   "architect: the setup trial stays inside its clone"
+text_has "${AR_FLAT}" "If the project says it can be set up for another person" \
+  "architect: the setup trial runs only when the project claims it"
+text_has "${AR_FLAT}" 'in a clone under `mktemp -d`, with `HOME` set to a directory inside it' \
+  "architect: the setup trial uses a throwaway clone with its own HOME"
 hasnt "${SKILLS}/tester/SKILL.md" "out loud" \
   "tester: D.3 does not ask for reasoning written out"
 
@@ -2091,6 +2111,8 @@ text_has "${TESTER_D2_FLAT}" "never the machine's clock" \
   "tester: D.2 never moves the machine's clock"
 text_has "${TESTER_D2_FLAT}" 'cannot tie to the date as not judged' \
   "tester: D.2 does not report the clock method's own failures as defects"
+text_has "${TESTER_D2_FLAT}" 'The limit in "What fails today" applies here too: judge a test that would cross it from the code and config, and say which' \
+  "tester: D.2 later-date runs keep the live-service limit"
 text_has "${TESTER_D4_FLAT}" 'list each one the draft drops or loosens' \
   "tester: D.4 accounts for every prior rule on a revision"
 text_has "${TESTER_D4_FLAT}" 'from a cache counts as loosening' \

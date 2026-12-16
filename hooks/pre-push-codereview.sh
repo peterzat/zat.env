@@ -493,7 +493,7 @@ enter_push_target() {
   local k=0
   while (( k < git_idx )); do
     case "${t[k]}" in
-      GIT_DIR=*|GIT_WORK_TREE=*|GIT_COMMON_DIR=*|--chdir|--chdir=*|-C*|-D*) return 1 ;;
+      GIT_DIR=*|GIT_WORK_TREE=*|GIT_COMMON_DIR=*|GIT_OBJECT_DIRECTORY=*|GIT_ALTERNATE_OBJECT_DIRECTORIES=*|--chdir|--chdir=*|-C*|-D*) return 1 ;;
     esac
     k=$((k + 1))
   done
@@ -629,13 +629,44 @@ push_sends_commits_outside_head() {
   return 1
 }
 
+# True when the given revisions reach a commit on no remote-tracking ref, or when
+# git cannot say: one ref naming a missing object makes rev-list fail.
+_has_unpushed_commits() {
+  local out
+  out=$(git rev-list --max-count=1 "$@" --not --remotes 2>/dev/null) || return 0
+  [[ -n "${out}" ]]
+}
+
+# True when this directory or any above it holds a .git entry or is laid out as a
+# bare repo, readable or not, or when the directory has no known path.
+_has_git_entry_above() {
+  local dir
+  dir=$(pwd -P) || return 0
+  while :; do
+    dir="${dir%/}"
+    if [[ -e "${dir}/.git" || -L "${dir}/.git" ]]; then return 0; fi
+    if [[ -e "${dir}/HEAD" && -e "${dir}/objects" && -e "${dir}/refs" ]]; then return 0; fi
+    if [[ -z "${dir}" ]]; then return 1; fi
+    dir="${dir%/*}"
+  done
+}
+
+# True when a ref here is unreadable: a push with more rights (sudo) can still
+# send it, and the checks below would take it for missing.
+_has_unreadable_refs() {
+  local dir
+  dir=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
+  if [[ -e "${dir}/packed-refs" && ! -r "${dir}/packed-refs" ]]; then return 0; fi
+  ! find "${dir}/refs" -exec sh -c 'for f; do [ -r "$f" ] || exit 1; done' sh {} + 2>/dev/null
+}
+
 # A refspec is tag-only when it looks like a tag and nothing says otherwise. The
 # name alone is not enough: a branch can be called v2-fix, v2-fix:main sends
 # that branch, and a tag push sends the commits the tag points at, so a tag on
 # an unpushed commit carries code. A name that resolves to nothing passes, since
-# git then has nothing to send.
+# git then has nothing to send. Only show-ref's exit 1 means that.
 _refspec_is_tag_only() {
-  local r="$1" name sha
+  local r="$1" name sha rc=1
   if [[ ! "${r}" =~ ^v[0-9] ]] && [[ ! "${r}" =~ ^refs/tags/ ]]; then return 1; fi
   if [[ "${r}" == *:* ]]; then return 1; fi
   # A wildcard or a word the shell expands names tags the check below cannot see.
@@ -643,13 +674,16 @@ _refspec_is_tag_only() {
     *'*'*|*'$'*|*'`'*|*\\*|*'{'*|*'?'*|*'['*) return 1 ;;
   esac
   name="${r#refs/tags/}"
-  if [[ "${r}" != refs/tags/* ]] && git show-ref --verify --quiet "refs/heads/${name}" 2>/dev/null; then
-    return 1
+  if [[ "${r}" != refs/tags/* ]]; then
+    git show-ref --verify --quiet "refs/heads/${name}" 2>/dev/null && rc=0 || rc=$?
   fi
-  if git show-ref --verify --quiet "refs/tags/${name}" 2>/dev/null; then
+  if (( rc != 1 )); then return 1; fi
+  git show-ref --verify --quiet "refs/tags/${name}" 2>/dev/null && rc=0 || rc=$?
+  if (( rc > 1 )); then return 1; fi
+  if (( rc == 0 )); then
     # A tag on a tree or blob sends content, and has no commit to compare.
     sha=$(git rev-parse --verify --quiet "refs/tags/${name}^{commit}" 2>/dev/null) || return 1
-    [[ -z "$(git rev-list --max-count=1 "${sha}" --not --remotes 2>/dev/null)" ]] || return 1
+    if _has_unpushed_commits "${sha}"; then return 1; fi
   fi
   return 0
 }
@@ -736,7 +770,7 @@ is_tag_only_push() {
     fi
     # --tags sends every tag, whatever else is named, so each tag's commits must
     # already be on a remote-tracking ref.
-    if (( has_tags == 1 )) && { [[ -n "$(git rev-list --max-count=1 --tags --not --remotes 2>/dev/null)" ]] || _has_non_commit_tag; }; then
+    if (( has_tags == 1 )) && { _has_unpushed_commits --tags || _has_non_commit_tag; }; then
       tag_only_here=0
     fi
     if (( tag_only_here == 0 )); then return 1; fi
@@ -811,6 +845,27 @@ EOF
   exit 2
 fi
 
+# Pass-through for pushes that aren't in a git repo at all. The hook is
+# registered globally; pushes outside any project are not our concern.
+#
+# Only git saying so counts. A git that cannot run, or that refuses to read the
+# repo, used to read the same way and let the push through. This comes before
+# the tag-only exit, which takes a failed lookup to mean there is no such tag.
+# git also says "not a git repository" of a repo it cannot open, such as one only
+# root can read, so a .git entry or a bare repo on the way up refuses the push too.
+if ! GIT_DIR_ERR=$(LC_ALL=C git rev-parse --git-dir 2>&1 >/dev/null); then
+  if [[ $'\n'"${GIT_DIR_ERR}" == *$'\n'"fatal: not a git repository (or any"* ]] && ! _has_git_entry_above; then exit 0; fi
+  echo "Pre-push gate: git cannot read this repo: ${GIT_DIR_ERR}" >&2
+  echo "Refusing to push. Investigate, then retry." >&2
+  exit 2
+fi
+
+if _has_unreadable_refs; then
+  echo "Pre-push gate: some refs here are unreadable (check refs/ and packed-refs in the git directory)." >&2
+  echo "Refusing to push. Investigate, then retry." >&2
+  exit 2
+fi
+
 # Tag-only pushes carry no code changes — skip the gate.
 if is_tag_only_push "${INVOKED_CMD}"; then
   exit 0
@@ -820,13 +875,9 @@ fi
 # codereview-skip call `codereview-marker {path,skip-path}` so the marker
 # directory layout and PROJ_HASH derivation are single-sourced.
 #
-# Pass-through for pushes that aren't in a git repo at all. The hook is
-# registered globally; pushes outside any project are not our concern.
-#
-# A repo with no working tree (a bare repo, or inside .git) is not that case:
-# git pushes from there, and there is nothing for a review to read.
+# A repo with no working tree (a bare repo, or inside .git) is refused: git
+# pushes from there, and there is nothing for a review to read.
 if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-  git rev-parse --git-dir >/dev/null 2>&1 || exit 0
   cat >&2 <<EOF
 Pre-push gate: this push targets a repo with no working tree, so there is
 nothing to review and refusing it.
