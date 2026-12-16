@@ -49,6 +49,9 @@ unresolved BLOCK items, and metadata footer only.
 - `SPEC.md` — current acceptance criteria (if it exists). Read the current entry
   only. When evaluating architecture, consider whether it serves the spec's stated
   goals. If no SPEC.md exists, skip silently.
+- `BACKLOG.md`, and any other list of deferred work the README or CLAUDE.md names.
+  Read the entry names and descriptions, so that Step 4 can say which findings the
+  project has already recorded. A recorded problem is still a finding.
 
 ## Step 2: Understand the System
 
@@ -63,6 +66,11 @@ unresolved BLOCK items, and metadata footer only.
 8. If `$ARGUMENTS` names a specific concern, plan, or area, focus exploration there.
    Common focused modes: `deps` (dimension 4 deep-dive), `ops` (dimension 9
    deep-dive), or any named topic.
+9. If the project says it can be set up for another person, machine, or environment,
+   try it once with made-up values: in a clone under `mktemp -d`, with `HOME` set to
+   a directory inside it, following the project's own steps and tests. Run only steps
+   that stay inside the clone: no live service, no real credentials, no system
+   install. Read the steps you cannot run, and say which those were.
 
 ## Step 3: Evaluate
 
@@ -97,6 +105,11 @@ justify the review.
 6. **Match operational expectations to the deployment model.** A personal CLI tool
    does not need observability dashboards. A multi-service production system with
    no logging is a real gap.
+7. **Date outside facts.** A finding that rests on something outside the repo (a
+   provider's deadline, a release, a price, a policy) names the source and the date
+   it was last checked. When the project's notes are the only source, use their date
+   and say so. Before rating such a finding HIGH, check the source itself, or say
+   that you could not.
 
 ### Group A: Design Quality
 
@@ -183,7 +196,11 @@ Format each dimension with a finding:
 
 Recommendation: [Concrete action, if any. "Nothing to flag." if healthy.]
 Priority: HIGH | MEDIUM | LOW | N/A
+Recorded: new | already at [file, and entry or line]
 ```
+
+Leave out `Recorded` when there is nothing to flag. When a dimension has several
+findings, mark each one.
 
 ## Step 5: Strategic Summary
 

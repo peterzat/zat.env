@@ -407,16 +407,16 @@ For external or cloned projects, SPEC.md describes what you are building or chan
 **Trigger:** Manual only (`/architect`). Not auto-invoked. Supports focused deep-dives: `/architect deps`, `/architect ops`, `/architect <topic>`.
 
 **What it does:**
-1. Reads all four persistent files (CODEREVIEW.md, SECURITY.md, TESTING.md, SPEC.md)
-2. Explores the codebase: README, directory structure, languages, frameworks, entry points, dependency manifests, CI/CD configs, onboarding docs
+1. Reads the four review files (CODEREVIEW.md, SECURITY.md, TESTING.md, SPEC.md), and BACKLOG.md or whatever list of deferred work the project names
+2. Explores the codebase: README, directory structure, languages, frameworks, entry points, dependency manifests, CI/CD configs, onboarding docs. When the project says it can be set up for another person or machine, tries that once in a throwaway clone with made-up values
 3. Evaluates 10 dimensions in two groups:
    - **Design Quality:** structural clarity, appropriate complexity, scale alignment, dependency health (includes outdated packages, license risks, bloat, upgrade paths, vendor lock-in), extensibility
    - **Strategic Fitness:** consistency, business goal alignment, technology selection, operational fitness, developer experience
-4. Reports per dimension with HIGH / MEDIUM / LOW priority, or "Nothing to flag"
+4. Reports per dimension with HIGH / MEDIUM / LOW priority, or "Nothing to flag", and marks each finding new or already recorded, with the file
 5. Produces a Strategic Summary with a board recommendation: HEALTHY / WATCH / ACT
 6. Produces no persistent file (terminal node; see [Cross-Skill Context Graph](#cross-skill-context-graph))
 
-**What counts as a finding.** Six rules, applied while evaluating rather than as a second pass, calibrate findings to the project's actual scale and goals: complexity concerns name concrete costs, extensibility recommendations need evidence of anticipated changes, transitional inconsistency is not drift, technology changes need evidence of friction, and operational expectations match the deployment model. The skill sets no effort level and runs at the session's.
+**What counts as a finding.** Seven rules, applied while evaluating rather than as a second pass, calibrate findings to the project's actual scale and goals: complexity concerns name concrete costs, extensibility recommendations need evidence of anticipated changes, transitional inconsistency is not drift, technology changes need evidence of friction, operational expectations match the deployment model, and facts from outside the repo carry their source and date. The skill sets no effort level and runs at the session's.
 
 **"No strategic concerns at this time"** is a valid and expected outcome. Most codebases have sound architecture.
 
@@ -430,12 +430,12 @@ For external or cloned projects, SPEC.md describes what you are building or chan
 
 - **Audit mode** (`/tester`): reviews the live test strategy and appends a dated finding to TESTING.md. Reads prior assessment (scoped: most recent entry + metadata footer), discovers test infrastructure, evaluates 9 dimensions (test coverage strategy, automation maturity, automatic execution, CI/CD integration, framework choices, fixture management, flaky test patterns, missing categories, and development loop cadence), reports findings as BLOCK / WARN / NOTE.
 
-- **Design mode** (`/tester design`): writes or revises a durable test-architecture contract. The contract is a section under the exact H1 heading `# Durable test-architecture contract` appended to TESTING.md; a fresh Claude session can cold-open it and know how to run the suite and add a new test without reading other files. The section covers a cold-open command, the single entry point, a duration philosophy, a proxy/drift strategy, a human-eval strategy, and a "what not to test" precision boundary. Alongside the contract, design mode appends rollout entries to `BACKLOG.md` (each with `Origin: tester design YYYY-MM-DD`) for the concrete work needed to move the project toward the contract. Those rollout entries flow through `/spec`'s normal cycle: the overlap scan at draft, the Backlog Sweep at turn close, and revisit-candidate adoption when criteria fire. Something found failing today (a suite that runs nothing, a check that skips commands, a test that cannot fail, a recorded pass that no longer covers the current code) is not a rollout entry: it heads the final report as a defect, and the calling session fixes it or records it where the project's own rules send review findings.
+- **Design mode** (`/tester design`): writes or revises a durable test-architecture contract. The contract is a section under the exact H1 heading `# Durable test-architecture contract` appended to TESTING.md; a fresh Claude session can cold-open it and know how to run the suite and add a new test without reading other files. The section covers a cold-open command, the single entry point, a duration philosophy, a proxy/drift strategy, a human-eval strategy, and a "what not to test" precision boundary. Alongside the contract, design mode appends rollout entries to `BACKLOG.md` (each with `Origin: tester design YYYY-MM-DD`) for the concrete work needed to move the project toward the contract. Those rollout entries flow through `/spec`'s normal cycle: the overlap scan at draft, the Backlog Sweep at turn close, and revisit-candidate adoption when criteria fire. Something found failing today (a suite that runs nothing, a check that skips commands, a test that cannot fail, a recorded pass that no longer covers the current code) is not a rollout entry: it heads the final report as a defect, and the calling session fixes it or records it where the project's own rules send review findings. When tests hold a fixed date or an expiry, design mode also runs them once past that date, so a suite that will break on a known day is reported before it does.
 
 **Design-mode flows:**
 
 - *Greenfield bootstrap:* `/tester design` on a project with no contract yet seeds a minimum contract plus rollout entries. Proportional to the project's current maturity — a new prototype does not get a three-tier dispatcher.
-- *Revision:* `/tester design` again replaces the contract section and dedups prior `tester design`-origin rollout entries in BACKLOG.md, except entries annotated `(ACTIVE in spec YYYY-MM-DD)` which are preserved as committed spec work. `git diff` shows what changed.
+- *Revision:* `/tester design` again replaces the contract section and dedups prior `tester design`-origin rollout entries in BACKLOG.md, except entries annotated `(ACTIVE in spec YYYY-MM-DD)` which are preserved as committed spec work. The report lists each prior rule the revision dropped or loosened, with the reason, and `git diff` shows what changed.
 - *Reject:* `git checkout TESTING.md BACKLOG.md` reverts the design when the files existed before the run; `rm -f TESTING.md BACKLOG.md` clears them when this run created them. No marker files, no hidden state.
 - *Audit after design:* `/tester` appends its dated finding ABOVE the contract H1; the contract section below is preserved intact.
 - *Pre-apply checklist (visible to user):* before any TESTING.md or BACKLOG.md mutation, design mode posts a fixed five-component block — signals fingerprint, contract shape + line count, rollout count + justification, per-entry overlap scan, and a conditional SPEC tension line when SPEC.md punts the testing surface this rollout fills. The contract is drafted in memory in Step D.4 and only written in Step D.6 step 1, so the checklist is a true pre-mutation gate: nothing has changed on disk yet when it appears. Always-on, never gated. The SPEC tension line is flag-not-block (post and proceed; the user can interrupt). This is the user's course-correct surface for the proportionality and overlap calls the LLM made silently in earlier steps.
@@ -546,7 +546,7 @@ codereview  -> reads SPEC.md, SECURITY.md, TESTING.md
 security    -> reads SPEC.md, CODEREVIEW.md
 tester      -> audit: reads SPEC.md, SECURITY.md, CODEREVIEW.md; writes TESTING.md
             -> design: reads TESTING.md, SPEC.md, BACKLOG.md; writes TESTING.md contract + BACKLOG.md rollout
-architect   -> reads all four (terminal node, produces no persistent file)
+architect   -> reads all four and BACKLOG.md (terminal node, produces no persistent file)
 pr          -> reads all four metadata footers (terminal node, produces no persistent file)
 ```
 

@@ -1217,6 +1217,21 @@ hasnt "${SKILLS}/architect/SKILL.md" "Pressure Test" \
   "architect: no separate re-check pass"
 has "${SKILLS}/architect/SKILL.md" "^### What counts as a finding$" \
   "architect: finding rules live in the evaluation step"
+# From zat-hermes's first scored /architect run (2026-12-15): 4 of 12 findings
+# were already in its records, the only HIGH among them, and that one rested on
+# a page updated since. Its best find came from setting the project up for a
+# made-up second person.
+AR_FLAT=$(tr -s ' \n' ' ' < "${SKILLS}/architect/SKILL.md")
+has "${SKILLS}/architect/SKILL.md" "^Recorded: new \| already at " \
+  "architect: each finding is marked new or already recorded"
+text_has "${AR_FLAT}" '`BACKLOG.md`, and any other list of deferred work' \
+  "architect: reads the deferred work it marks findings against"
+text_has "${AR_FLAT}" "names the source and the date it was last checked" \
+  "architect: a finding on an outside fact carries its source and date"
+text_has "${AR_FLAT}" "Before rating such a finding HIGH, check the source itself" \
+  "architect: checks the source before a HIGH on an outside fact"
+text_has "${AR_FLAT}" "no live service, no real credentials, no system install" \
+  "architect: the setup trial stays inside its clone"
 hasnt "${SKILLS}/tester/SKILL.md" "out loud" \
   "tester: D.3 does not ask for reasoning written out"
 
@@ -2063,6 +2078,25 @@ text_has "${TESTER_D7}" 'Defects found: none\.' \
   "tester: D.7 states when there are no defects"
 text_has "${TESTER_D7}" "where this project's CLAUDE.md sends review findings" \
   "tester: D.7 hands defect routing to the caller and the project's rules"
+
+# From zat-hermes's first scored /tester design run (2026-12-16): its best find
+# was a suite that would fail on a known date, and its rewrite loosened one rule
+# and dropped another that still held, which only a read of both files showed.
+# Newlines are folded so a re-wrap does not break the checks.
+TESTER_D2_FLAT=$(tr -s ' \n' ' ' < <(printf '%s\n' "${TESTER_D2}"))
+TESTER_D4_FLAT=$(awk '/^### Step D\.4:/{p=1} /^### Step D\.5:/{p=0} p' "${TESTER}" | tr -s ' \n' ' ')
+text_has "${TESTER_D2_FLAT}" 'Only when the tests or fixtures hold a fixed date or an expiry' \
+  "tester: D.2 runs tests at a later date only when they hold a date"
+text_has "${TESTER_D2_FLAT}" "never the machine's clock" \
+  "tester: D.2 never moves the machine's clock"
+text_has "${TESTER_D2_FLAT}" 'cannot tie to the date as not judged' \
+  "tester: D.2 does not report the clock method's own failures as defects"
+text_has "${TESTER_D4_FLAT}" 'list each one the draft drops or loosens' \
+  "tester: D.4 accounts for every prior rule on a revision"
+text_has "${TESTER_D4_FLAT}" 'from a cache counts as loosening' \
+  "tester: D.4 counts a cached or rarer check as loosened"
+text_has "${TESTER_D7}" 'Rules dropped or loosened: none\.' \
+  "tester: D.7 reports dropped and loosened rules, or none"
 
 # Evidence tied to a commit versus to a time. A deterministic pass goes stale
 # when the code changes; a live-system check goes stale with time.

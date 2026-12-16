@@ -315,6 +315,13 @@ capture:
   or from the code and config when running it would reach a live service
   or a paid API or change state outside the working tree; say which.
   These are defects for the Step D.7 report, not rollout entries.
+- **What fails on a later date.** Only when the tests or fixtures hold a
+  fixed date or an expiry (a token, a certificate, a register row): run the
+  tests that use it once with the clock moved past that date, for those
+  processes only, never the machine's clock. A failure is a defect, reported
+  with the date it starts. The method can fail tests by itself, because file
+  times and some child processes may keep the real time, so report a test
+  whose failure you cannot tie to the date as not judged.
 
 Record a one-line signals fingerprint you can reference when explaining
 the contract to the user.
@@ -406,8 +413,15 @@ Proportionality rules:
   GPU / arbiter hygiene, operational target axis (local / staging /
   prod_verify), glossary if terminology is non-obvious.
 
-Revision behavior is a write-time concern; see Step D.6 step 1 for the
-rules that apply when a prior contract H1 exists in TESTING.md.
+**On a revision, account for every prior rule.** Compare the draft with the
+prior contract rule by rule, and list each one the draft drops or loosens.
+Running a check less often, on less, or from a cache counts as loosening it.
+Drop or loosen a rule only for a reason you can name: the work is finished,
+the rule is held in another file, or it is no longer true. Otherwise put it
+back. The list goes in the Step D.7 report.
+
+Writing a revision is Step D.6's concern; see its step 1 for the rules that
+apply when a prior contract H1 exists in TESTING.md.
 
 ### Step D.5: Draft rollout entries
 
@@ -604,6 +618,11 @@ Emit a concise report to the user:
   With none, the single line `Defects found: none.`
 - One line naming the contract shape written (greenfield seed /
   growing two-tier / mature full-dimension).
+- **Rules dropped or loosened**, on a revision only: one line per rule from
+  Step D.4's list, with what it said, what it says now, and the reason (for
+  a rule held elsewhere, the file). Finished rollout steps can share one
+  line with their count. With none, the single line
+  `Rules dropped or loosened: none.`
 - The script's `PURGED:`, `APPENDED:`, and `SKIPPED:` lines verbatim.
 - The final BACKLOG.md entry count (from the script's trailing line).
 - A reminder: "Reject with `git checkout TESTING.md BACKLOG.md` (for
