@@ -1181,6 +1181,18 @@ text_has "${SEC_S4}" "Confidence is whether the defect is real, not how often it
   "security: NOTE's confidence is about the defect, not its likelihood"
 text_has "${SEC_S4}" "reads its whole input and misses some cases is not this kind" \
   "security: an incomplete check is not a check that cannot know"
+# The scan must not leave input unread without saying so: a key in an old commit,
+# a deleted file, or an untracked file used to go unreported.
+SEC_S2=$(awk '/^## Step 2:/{p=1} /^## Step 3:/{p=0} p' "${SKILLS}/security/SKILL.md")
+SEC_S3=$(awk '/^## Step 3:/{p=1} /^## Step 4:/{p=0} p' "${SKILLS}/security/SKILL.md" | tr -s ' \n' ' ')
+text_has "${SEC_S2}" "^  git ls-files --others --exclude-standard$" \
+  "security: a changes-only scan lists untracked files"
+text_has "${SEC_S3}" "git log --all --text -i --format=%h --name-only -G'<patterns>'" \
+  "security: searches all history for keys, printing no values"
+text_has "${SEC_S3}" "A full audit searches every file" \
+  "security: a full audit's history search is not limited to some files"
+text_has "${SEC_S4}" "how many commits back, and whether the pattern search covered every file" \
+  "security: Coverage states how far history was checked"
 has "${SKILLS}/security/SKILL.md" "reported as skipped, never as \"no issues\.\"" \
   "security: skipped dimensions are reported as skipped"
 has "${SKILLS}/security/SKILL.md" "^### Coverage$" \
@@ -1250,8 +1262,10 @@ text_has "${AR_FLAT}" "no live service, no real credentials, no system install" 
   "architect: the setup trial stays inside its clone"
 text_has "${AR_FLAT}" "If the project says it can be set up for another person" \
   "architect: the setup trial runs only when the project claims it"
-text_has "${AR_FLAT}" 'in a clone under `mktemp -d`, with `HOME` set to a directory inside it' \
-  "architect: the setup trial uses a throwaway clone with its own HOME"
+text_has "${AR_FLAT}" 'in a clone under `mktemp -d` with its `origin` removed' \
+  "architect: the setup trial uses a throwaway clone that cannot push back"
+text_has "${AR_FLAT}" 'each under `env -i` with only `PATH`, `TERM`, a `HOME` inside that directory' \
+  "architect: the setup trial inherits no exported key"
 hasnt "${SKILLS}/tester/SKILL.md" "out loud" \
   "tester: D.3 does not ask for reasoning written out"
 
@@ -2090,6 +2104,8 @@ text_has "${TESTER_D2}" 'one run of the' \
   "tester: D.2 bounds what it runs to confirm a defect"
 text_has "${TESTER_D5}" 'Defects are not rollout entries' \
   "tester: D.5 keeps defects out of the rollout"
+text_has "${TESTER_D5}" 'fails today or will on a known date' \
+  "tester: D.5 counts a failure on a known date as a defect"
 text_has "${TESTER_D5}" 'never in BACKLOG.md' \
   "tester: D.5 sends defects to the report, never BACKLOG.md"
 text_has "${TESTER_D7}" 'Defects found' \
@@ -2119,6 +2135,9 @@ text_has "${TESTER_D4_FLAT}" 'from a cache counts as loosening' \
   "tester: D.4 counts a cached or rarer check as loosened"
 text_has "${TESTER_D7}" 'Rules dropped or loosened: none\.' \
   "tester: D.7 reports dropped and loosened rules, or none"
+
+text_has "${TESTER_D7}" 'name any test Step D\.2 left as not judged' \
+  "tester: D.7 names the tests the clock method could not judge"
 
 # Evidence tied to a commit versus to a time. A deterministic pass goes stale
 # when the code changes; a live-system check goes stale with time.

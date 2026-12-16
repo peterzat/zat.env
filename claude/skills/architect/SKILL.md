@@ -67,10 +67,12 @@ unresolved BLOCK items, and metadata footer only.
    Common focused modes: `deps` (dimension 4 deep-dive), `ops` (dimension 9
    deep-dive), or any named topic.
 9. If the project says it can be set up for another person, machine, or environment,
-   try it once with made-up values: in a clone under `mktemp -d`, with `HOME` set to
-   a directory inside it, following the project's own steps and tests. Run only steps
-   that stay inside the clone: no live service, no real credentials, no system
-   install. Read the steps you cannot run, and say which those were.
+   try it once with made-up values, in a clone under `mktemp -d` with its `origin`
+   removed. Follow the project's own steps and tests, each under `env -i` with only
+   `PATH`, `TERM`, a `HOME` inside that directory, and the made-up values, so no
+   exported key reaches them. Run only steps that stay inside the clone: no live
+   service, no real credentials, no system install. Read the steps you cannot run, and
+   say which those were.
 
 ## Step 3: Evaluate
 

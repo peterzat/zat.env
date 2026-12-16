@@ -31,6 +31,11 @@ view cannot cover, and each refusal says what to run instead:
   holds a space, or that does not exist. A literal `git -C <path> push` works, and is judged against
   that repo and its own marker. A repo with no working tree (bare, or inside
   `.git`) is refused too, since there is nothing to review.
+- A repo it cannot read. Only git's own "not a git repository", with no `.git`
+  entry or bare repo in the directories above, counts as a push outside any repo.
+  Any other git error, and a ref file the hook's account cannot read (a push with
+  `sudo` could still send it), is refused. `codereview-skip` does not pass these:
+  fix the permissions or the git error, then retry.
 - A ref with commits in neither HEAD nor any remote-tracking ref, such as
   `git push origin feature` from `main`. Check out that ref and review it there.
 

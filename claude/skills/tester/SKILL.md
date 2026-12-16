@@ -453,9 +453,9 @@ Each entry must satisfy the BACKLOG pressure-test gates:
   current contract seed," is boilerplate, not a reason.
 
 **Defects are not rollout entries.** A rollout entry is a step toward the
-contract. Something that fails today (Step D.2's "What fails today", or a
-stale recorded result from Step D.3) is a defect, and it goes in the
-Step D.7 report, never in BACKLOG.md. Filed as an entry, a defect hides
+contract. Something that fails today or will on a known date (Step D.2's
+two "What fails" checks, or a stale recorded result from Step D.3) is a
+defect, and it goes in the Step D.7 report, never in BACKLOG.md. Filed as an entry, a defect hides
 under a "Why deferred" line, and this run's write scope is not a reason
 to defer anything. A rollout entry may still cover the guard that keeps
 the defect from recurring.
@@ -618,6 +618,7 @@ Emit a concise report to the user:
   Follow them with: "Not recorded in BACKLOG.md or TESTING.md. Fix now,
   or record each where this project's CLAUDE.md sends review findings."
   With none, the single line `Defects found: none.`
+  Then name any test Step D.2 left as not judged, and why.
 - One line naming the contract shape written (greenfield seed /
   growing two-tier / mature full-dimension).
 - **Rules dropped or loosened**, on a revision only: one line per rule from
