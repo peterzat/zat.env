@@ -20,7 +20,8 @@ current diff.
 
 **What it refuses without looking at the marker.** The hook runs once, before the
 command, and describes the checked-out branch of one repo. It refuses what that
-view cannot cover, and each refusal says what to run instead:
+view cannot cover, and each refusal says what to run instead, except for a repo
+it cannot read:
 
 - A statement before the push, or a second push in the same command. A commit
   made earlier in the command does not exist yet when the hook looks. Run the

@@ -1183,12 +1183,29 @@ text_has "${SEC_S4}" "reads its whole input and misses some cases is not this ki
   "security: an incomplete check is not a check that cannot know"
 # The scan must not leave input unread without saying so: a key in an old commit,
 # a deleted file, or an untracked file used to go unreported.
+SEC_S1=$(awk '/^## Step 1:/{p=1} /^## Step 2:/{p=0} p' "${SKILLS}/security/SKILL.md" | tr -s ' \n' ' ')
 SEC_S2=$(awk '/^## Step 2:/{p=1} /^## Step 3:/{p=0} p' "${SKILLS}/security/SKILL.md")
 SEC_S3=$(awk '/^## Step 3:/{p=1} /^## Step 4:/{p=0} p' "${SKILLS}/security/SKILL.md" | tr -s ' \n' ' ')
+text_has "${SEC_S1}" "Run every command in this skill from the repository's top level" \
+  "security: commands run from the top level, so none covers one directory only"
+text_has "${SEC_S1}" 'prints, with a `cd` in each Bash call' \
+  "security: each Bash call changes to the top level itself"
+text_has "${SEC_S1}" "Rewrite a path given relative to another directory" \
+  "security: scope paths are rewritten from the top level"
 text_has "${SEC_S2}" "^  git ls-files --others --exclude-standard$" \
   "security: a changes-only scan lists untracked files"
-text_has "${SEC_S3}" "git log --all --text -i --format=%h --name-only -G'<patterns>'" \
+text_has "${SEC_S3}" "git -c core.quotePath=false log --all --full-history -m --text -i --format=%h --name-only -G'<patterns>'" \
   "security: searches all history for keys, printing no values"
+text_has "${SEC_S3}" "values, quoted or not, assigned to names" \
+  "security: the history search covers unquoted values"
+text_has "${SEC_S3}" "for the files in scope and the names they had before" \
+  "security: a scoped history search covers earlier file names"
+text_has "${SEC_S3}" "git -c core.quotePath=false log --follow --format= --name-only -- '<file>'" \
+  "security: earlier file names are listed unquoted, so they match when passed back"
+text_has "${SEC_S3}" "If it prints nothing, the path or the directory is wrong, and the search has not covered the file" \
+  "security: a file name that matches nothing does not read as a clean history"
+text_has "${SEC_S4}" 'rev-parse --is-shallow-repository` prints `true`, say that older commits were not searched' \
+  "security: Coverage says when a shallow clone cut the history search short"
 text_has "${SEC_S3}" "A full audit searches every file" \
   "security: a full audit's history search is not limited to some files"
 text_has "${SEC_S4}" "how many commits back, and whether the pattern search covered every file" \
@@ -1851,6 +1868,15 @@ for pair in security:SECURITY:SECURITY_META codereview:CODEREVIEW:REVIEW_META te
   has "${SKILLS}/${skill}/SKILL.md" "must contain exactly one \`${meta}\` line" \
     "${skill}: carried-forward block drops its ${meta} footer"
 done
+# From below the top level, that status check prints nothing for an uncommitted
+# file, which reads as committed. /codereview says it in Step 0, for both modes.
+# /security's copy is pinned with its history search.
+for pair in codereview:0 tester:1; do
+  IFS=: read -r skill step <<< "${pair}"
+  SECTION=$(awk -v s="^## Step ${step}:" '$0 ~ s{p=1; next} /^## /{p=0} p' "${SKILLS}/${skill}/SKILL.md" | tr -s ' \n' ' ')
+  text_has "${SECTION}" "[Rr]un every command in this skill from the repository's top level, which \`git rev-parse --show-toplevel\` prints, with a \`cd\` in each Bash call" \
+    "${skill}: Step ${step} has every command run from the top level"
+done
 
 # --- Tester/spec cross-skill contracts ---
 # /tester design writes a contract under an exact H1 heading and emits
@@ -2204,6 +2230,8 @@ if [[ -n "${TESTER_D6_LINE}" ]] && [[ -n "${TESTER_D7_LINE}" ]]; then
     FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
     printf '  FAIL tester: D.6 step 1 missing H1-replace revision-behavior text (must move from D.4 to D.6 step 1)\n'
   fi
+  text_has "$(tr -s ' \n' ' ' <<< "${D6_BLOCK}")" 'Before the first write, run `git status --porcelain -- TESTING.md BACKLOG.md` and note which files it lists' \
+    "tester: D.6 notes uncommitted files first, so a revert does not discard them"
 else
   FAILS=$((FAILS + 1)); TOTAL=$((TOTAL + 1))
   printf '  FAIL tester: could not locate D.6 / D.7 anchors for revision-behavior check\n'

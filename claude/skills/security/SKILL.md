@@ -54,6 +54,12 @@ Scope argument: `$ARGUMENTS`
 
 ## Step 1: Read Context Files
 
+Run every command in this skill from the repository's top level, which
+`git rev-parse --show-toplevel` prints, with a `cd` in each Bash call. From a
+directory below it, some of them cover only that directory or match nothing, and
+say neither. Rewrite a path given relative to another directory so that it starts
+from the top level before using it.
+
 Read these from the project root if they exist. Focus on: most recent entry,
 unresolved BLOCK items, and metadata footer only.
 
@@ -104,13 +110,19 @@ vector: how an attacker actually reaches and exploits this issue.
    ```
    Then search history once for keys that older commits or deleted files held:
    ```bash
-   git log --all --text -i --format=%h --name-only -G'<patterns>'
+   git -c core.quotePath=false log --all --full-history -m --text -i --format=%h --name-only -G'<patterns>'
    ```
    `<patterns>` is one extended regular expression: provider key prefixes,
-   `PRIVATE KEY`, and quoted values assigned to names such as password, secret, or
-   token. It prints commits and files, not values; read a likely hit with
-   `git show <sha> -- '<file>'`. A full audit searches every file. Any other scope
-   ends the command with `-- '<file>' ...` for the files in scope.
+   `PRIVATE KEY`, and values, quoted or not, assigned to names such as password,
+   secret, or token. Write an optional quote as `[^[:alnum:][:space:]]?`, because
+   a `'` would end the shell string. The command prints commits and files, not
+   values; read a likely hit with `git show -m --text <sha> -- '<file>'`. A full
+   audit searches every file. Any other scope ends the command with
+   `-- '<file>' ...` for the files in scope and the names they had before, which
+   `git -c core.quotePath=false log --follow --format= --name-only -- '<file>'`
+   lists for one file. For a file HEAD holds, that command prints at least the
+   file's own name. If it prints nothing, the path or the directory is wrong, and
+   the search has not covered the file: correct it and search again.
    When reporting a secret leak, cite the file and line but **never reproduce the
    secret value itself** in your findings or in SECURITY.md. Use a redacted form
    such as `[REDACTED]` or the first 4 characters followed by `...` (e.g.
@@ -211,7 +223,8 @@ fully review, and why (scope limit, size, missing access). A skipped dimension i
 reported as skipped, never as "no issues." Also say how far git history was checked:
 the credential-handling files read with `git log -p` (or that none were in scope) and
 how many commits back, and whether the pattern search covered every file or only those
-in scope.
+in scope. If `git rev-parse --is-shallow-repository` prints `true`, say that older
+commits were not searched.
 Secrets removed from HEAD but present in history are still findings.
 
 ## Step 5: Update SECURITY.md

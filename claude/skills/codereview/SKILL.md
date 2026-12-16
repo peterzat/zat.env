@@ -62,6 +62,10 @@ Arguments: `$ARGUMENTS`
 
 ## Step 0: Dispatch on arguments
 
+In both modes, run every command in this skill from the repository's top level,
+which `git rev-parse --show-toplevel` prints, with a `cd` in each Bash call. From
+a directory below it, some of them match nothing and do not say so.
+
 Parse `$ARGUMENTS` (trimmed of leading/trailing whitespace):
 
 - **Empty or whitespace only** → Full Review Mode. Proceed to Step 1.

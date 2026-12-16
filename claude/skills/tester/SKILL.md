@@ -56,6 +56,10 @@ order:
 
 ## Step 1: Read Context Files
 
+Run every command in this skill from the repository's top level, which
+`git rev-parse --show-toplevel` prints, with a `cd` in each Bash call. From a
+directory below it, some of them match nothing and do not say so.
+
 Read these from the project root if they exist. Focus on: most recent entry,
 unresolved BLOCK items, and metadata footer only.
 
@@ -198,9 +202,10 @@ then reconstruct the new file content as `<new audit block>` +
 `<literal H1 and everything below, byte-for-byte from the Read
 output>`. After writing, Read the file again and confirm the H1 line
 and every line below it match what you Read before the update. If
-any line below the H1 differs, you truncated the contract — revert
-with `git checkout TESTING.md` (or `rm -f TESTING.md` if this update
-created the file) and retry with Edit.
+any line below the H1 differs, you truncated the contract — restore
+the content you Read before the update and retry with Edit. Do not use
+`git checkout TESTING.md` if the status check above printed anything:
+it would also discard the changes made before this run.
 
 Format (content above the contract H1, if any):
 ```markdown
@@ -543,9 +548,12 @@ proceed directly to Step D.6.
 ### Step D.6: Apply in order
 
 Execute in this exact order. The steps are not transactional; if any
-step fails, stop and report. To revert, run `git checkout TESTING.md
-BACKLOG.md` for files that existed before this run, and `rm -f
-TESTING.md BACKLOG.md` for files that this run created.
+step fails, stop and report, with how to revert. Before the first write,
+run `git status --porcelain -- TESTING.md BACKLOG.md` and note which
+files it lists and which do not exist. To revert, use `git checkout` only
+for files that existed and were not listed, and `rm -f` for files that
+this run created. In a file that was listed, this run's edits are undone
+by hand: `git checkout` would discard the earlier changes too.
 
 1. **Write the contract drafted in Step D.4 to TESTING.md.** This is
    the single TESTING.md mutation point in the design flow (Step D.4
@@ -628,9 +636,10 @@ Emit a concise report to the user:
   `Rules dropped or loosened: none.`
 - The script's `PURGED:`, `APPENDED:`, and `SKIPPED:` lines verbatim.
 - The final BACKLOG.md entry count (from the script's trailing line).
-- A reminder: "Reject with `git checkout TESTING.md BACKLOG.md` (for
-  files that existed before) or `rm -f TESTING.md BACKLOG.md` (for
-  files this run created) if the contract doesn't match your intent."
+- A reminder of how to reject the result if the contract doesn't match the
+  user's intent, naming each file under the one case Step D.6 noted for it:
+  `git checkout <file>`, `rm -f <file>`, or "<file> had uncommitted changes
+  before this run: undo this run's edits by hand, not with `git checkout`."
 
 Design mode does NOT produce a TESTING_META footer (that belongs to
 audit mode) and does NOT run the audit steps. It stops here.
