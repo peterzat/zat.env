@@ -74,7 +74,9 @@ Parse `$ARGUMENTS`:
   ```bash
   git diff
   git diff --cached
+  git ls-files --others --exclude-standard
   ```
+  Read the untracked files the last command lists: neither diff shows them.
 - **File path(s)** — review only the specified files
 - **`post-fix` followed by file paths** — `/codereview` Step 7 re-checking the
   files `/codefix` just changed. Review only those files. The current SECURITY.md
@@ -98,8 +100,17 @@ vector: how an attacker actually reaches and exploits this issue.
 1. **Secret leaks** — API keys, tokens, passwords, private keys hardcoded or
    committed. Check file contents AND recent git history of sensitive-looking files:
    ```bash
-   git log -p --follow -3 <file>
+   git log -p --text --follow -3 -- '<file>'
    ```
+   Then search history once for keys that older commits or deleted files held:
+   ```bash
+   git log --all --text -i --format=%h --name-only -G'<patterns>'
+   ```
+   `<patterns>` is one extended regular expression: provider key prefixes,
+   `PRIVATE KEY`, and quoted values assigned to names such as password, secret, or
+   token. It prints commits and files, not values; read a likely hit with
+   `git show <sha> -- '<file>'`. A full audit searches every file. Any other scope
+   ends the command with `-- '<file>' ...` for the files in scope.
    When reporting a secret leak, cite the file and line but **never reproduce the
    secret value itself** in your findings or in SECURITY.md. Use a redacted form
    such as `[REDACTED]` or the first 4 characters followed by `...` (e.g.
@@ -197,8 +208,10 @@ counts `/codereview` and `/pr` read.
 
 After the findings, state coverage: each review dimension or file you did not
 fully review, and why (scope limit, size, missing access). A skipped dimension is
-reported as skipped, never as "no issues." Also list the credential-handling files
-whose git history you checked with `git log -p`, or say that none were in scope.
+reported as skipped, never as "no issues." Also say how far git history was checked:
+the credential-handling files read with `git log -p` (or that none were in scope) and
+how many commits back, and whether the pattern search covered every file or only those
+in scope.
 Secrets removed from HEAD but present in history are still findings.
 
 ## Step 5: Update SECURITY.md
@@ -251,7 +264,8 @@ Format:
 ### Coverage
 
 [Dimensions or files not fully reviewed and why, or "All dimensions reviewed."
-Git history checked for secrets: [files], or "no credential-handling files in scope."]
+Git history checked for secrets: [files read and how many commits back, or "no
+credential-handling files in scope"; pattern search: every file, or the files in scope.]
 
 ### Accepted Risks
 
