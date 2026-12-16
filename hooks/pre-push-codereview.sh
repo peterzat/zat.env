@@ -654,11 +654,19 @@ _refspec_is_tag_only() {
   return 0
 }
 
-# True when a tag peels to a tree or blob. rev-list skips those, so nothing else
-# here sees the content such a tag sends.
+# True when a tag peels to a tree or blob, or when git cannot say. rev-list skips
+# those, so nothing else here sees the content such a tag sends. Matched in bash:
+# ugrep reads `grep -v ... >/dev/null` as no match, which passed the push.
 _has_non_commit_tag() {
-  git for-each-ref --format='%(objecttype) %(*objecttype)' refs/tags 2>/dev/null \
-    | grep -vE '^(commit |tag commit)$' >/dev/null
+  local types line
+  types=$(git for-each-ref --format='%(objecttype) %(*objecttype)' refs/tags 2>/dev/null) || return 0
+  while IFS= read -r line; do
+    case "${line}" in
+      'commit '|'tag commit'|'') ;;
+      *) return 0 ;;
+    esac
+  done < <(printf '%s\n' "${types}")
+  return 1
 }
 
 # Detect tag-only pushes. Tag pushes carry no code content to review, so we

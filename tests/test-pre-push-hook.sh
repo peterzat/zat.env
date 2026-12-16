@@ -1012,6 +1012,23 @@ BLOB_SHA=$(git -C "${TEST_REPO}" rev-parse HEAD:file.txt)
 git -C "${TEST_REPO}" tag -a -m x v6.0 "${BLOB_SHA}"
 expect_in_repo 'git push --tags' 2 "--tags with an annotated tag on a blob refused" "the review cannot cover"
 expect_in_repo 'git push origin v6.0' 2 "annotated tag on a blob refused" "the review cannot cover"
+# The check read git through `grep -v ... >/dev/null`, and ugrep reports no match
+# for that, so with ugrep installed as grep the tag passed. The stub never finds
+# a match, so this fails if the check goes back to whichever grep is on PATH.
+NO_MATCH_BIN=$(mktemp -d) || exit 1
+printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' > "${NO_MATCH_BIN}/grep"
+chmod +x "${NO_MATCH_BIN}/grep"
+SAVED_PATH="${PATH}"
+PATH="${NO_MATCH_BIN}:${PATH}"
+expect_in_repo 'git push --tags' 2 "--tags with a tag on a blob refused whatever grep is on PATH" "the review cannot cover"
+PATH="${SAVED_PATH}"
+rm -rf "${NO_MATCH_BIN}"
+teardown_test_repo
+
+# git cannot say what a tag on a missing object holds, so it is not tag-only.
+setup_test_repo
+printf '%040d\n' 1 > "${TEST_REPO}/.git/refs/tags/v8.0"
+expect_in_repo 'git push --tags' 2 "--tags with a tag git cannot read: not passed as tag-only"
 teardown_test_repo
 
 # Annotated tags on commits still pass.
