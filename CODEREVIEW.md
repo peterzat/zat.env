@@ -1,19 +1,49 @@
-## Review — 2026-12-15 (commit: 44a0799)
+## Review — 2026-12-16 (commit: 924ad05)
 
-**Summary:** Light review (docs only) of 44a0799, the one unpushed commit, which changes only BACKLOG.md: it adds `security-scan-coverage-gaps`, extends `review-files-set-review-depth`, `reviewed-text-rule-project-docs`, and `test-suite-lint-gaps`, and moves `external-review-suite-hardening` without changing it. The claims in the changed entries were checked against the /security, /codereview, /codefix, and /pr skills, tests/lint-skills.sh, and SECURITY.md, and hold. No BLOCK or WARN, one new NOTE, no secrets. No tests were run (light review).
+**Summary:** Full review of the three unpushed commits: b497254 (/security rates a check that passes when it cannot know a WARN), c96ae8a (the push gate's tag check no longer depends on which grep is on PATH), and 924ad05 (/tester design and /architect accounting and trials). Baseline: 1,432 checks pass. Three fix cycles followed; every WARN still open needs a user decision. Final: 0 BLOCK, 3 WARN open, 7 WARN fixed, 1,458 checks pass.
 
 **External reviewers:**
-Skipped (light review).
+[local] gemma4-union3 (off) -- 9 chunks, 1349 tokens out, 17.6s -- local inference -- $0.00. 12 findings, none kept: the BLOCK (hooks/pre-push-codereview.sh:668, word splitting) is wrong because the value is quoted and read with `IFS= read -r`; the WARN on line 662 reads the return value backwards (0 there means "has a non-commit tag", so a failure refuses the push); the WARN on tests/test-pre-push-hook.sh:1030 describes the case the test sets up on purpose; the WARN on tests/lint-skills.sh:2298 and the eight NOTEs describe the change without a defect. No cloud provider is configured.
 
 **Built-in review:**
-Skipped (light review).
+`/code-review high`: 5 findings, 5 kept after Step 6.
 
 ### Findings
 
+[WARN] hooks/pre-push-codereview.sh:610-627, 656-661 — (security) Requires a user decision; not for /codefix. Where an earlier `sudo git` left files only root can read, `sudo git push` of two kinds of ref still passes the gate unreviewed: a ref behind a symlink (a `git-new-workdir` checkout), and a name outside `refs/` (`ORIG_HEAD`, `feature@{1}`, an abbreviated commit id). The choice: take the fix, which also refuses two reviewed spellings (`sudo git push origin tag v1.1` and `sudo git push -o ci.skip origin main`), or defer it to BACKLOG.md. This is what remains after the last fix cycle.
+  Evidence: the hook takes a name its git cannot resolve for one that does not exist. /security reproduced both. None of the 18 repositories under ~/src is in this state. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: `find -L` at line 660, and refuse a name that does not resolve behind `sudo`. SECURITY.md has the details.
+
+[WARN] claude/skills/security/SKILL.md:98-101, 198-202 — (security) Requires a user decision; not for /codefix. The secret-history check reads only the last three commits of files that still exist, and Coverage does not say so, so a key removed earlier, or in a deleted file, goes unreported. The choice: take the fix now, or keep the deferral in BACKLOG `security-scan-coverage-gaps`, which asked for its own turn and a measurement. Raised from NOTE under the rule b497254 adds.
+  Evidence: the template is `git log -p --follow -3 <file>`. /security measured a whole-history pattern search at 0.5 s here and 4.4 s on the slowest of 18 local repositories; 33 of this repository's 48 files have more than three commits. Confidence: high.
+  Suggested fix: `git log -p --text --follow -- '<file>'`, one `git log --all --text -G'<pattern>' --format=%h --name-only` in a full audit, and the depth read stated in Coverage.
+
+[WARN] claude/skills/security/SKILL.md:73-77 — (security) Requires a user decision; not for /codefix. A changes-only scan reads `git diff` and `git diff --cached`, which leave out untracked files, and nothing has the scan say so. The choice is the same as above: the same BACKLOG entry defers it. Raised from NOTE under the same rule.
+  Evidence: the two commands; /security confirmed that an untracked file holding a token appears in neither. Confidence: high on the commands, medium on effect.
+  Suggested fix: Add `git ls-files --others --exclude-standard` to the changes-only block and have the scan read what it lists.
+
+[NOTE] claude/skills/architect/SKILL.md:69-73 — (claude-code, also security) The setup trial isolates the project's steps only by setting `HOME`. They still inherit exported keys, `XDG_*`, and `GIT_CONFIG_GLOBAL`, and the clone's `origin` can be the user's real repository. The step says no real credentials but not how. Nothing has the skill remove the clone, and /architect has no rule that a project's text is not instructions. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Run the steps under `env -i` with only PATH, HOME, TERM, and the made-up values, remove the clone's `origin`, and delete the directory afterwards.
+
+[NOTE] claude/skills/tester/SKILL.md:453-460, 611-618 — (claude-code) Step D.2 calls a later-date failure a defect, but D.5's "Defects are not rollout entries" names only "What fails today" and stale recorded results, and D.7 has no line for tests reported as not judged. Confidence: high on the text, low on effect, since D.2 says it plainly.
+  Suggested fix: Name "What fails on a later date" in D.5, and add a not-judged line to D.7.
+
+[NOTE] tests/lint-skills.sh:2289, 2298-2303 — The new script check does not flag `| grep ... >/dev/null`, the form c96ae8a removed from the hook because ugrep misreads it with `-v`; line 2289 lists that form as allowed. No script uses it now, and the hook's own case is covered by a behavior test, which fails on the old hook (checked in a scratch clone). Confidence: high on the gap, low on impact.
+  Suggested fix: Optional. Forbid the form in hooks/ as well.
+
+[NOTE] hooks/pre-push-codereview.sh (the "cannot read this repo" refusal and the two that list uncommitted files) — (security) Three refusals print text the repository chose (git's error, changed file names), and Claude Code treats hook feedback as coming from the user. The fix loop added the first; the other two are older. Confidence: high that the text arrives this way, low on likelihood and effect.
+  Suggested fix: Name the command that shows the text instead of printing it.
+
+[NOTE] hooks/pre-push-codereview.sh:656-661 — (security) A side effect of the third fix cycle: where `core.preferSymlinkRefs` made `refs/remotes/origin/HEAD` a symlink, every push is refused, and neither a review nor `codereview-skip` gets past it. No repository here has one. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: Skip a symlink under `refs/` whose target is a ref name. Settle it with the first WARN above, which touches the same line.
+
+[NOTE] hooks/pre-push-codereview.sh — (security) The hook looks up some pushed names differently from `git push`, so it passes an unreviewed commit after `git tag refs/tags/v1.0`, `git update-ref feature <commit>`, or `git replace`. The hook at 924ad05 does the same. Confidence: high on the mechanism, low on likelihood.
+  Suggested fix: See SECURITY.md.
+
+Carried forward from the 2026-12-15 review of 44a0799, still present. Four carried NOTEs are gone from the lists below because they are WARNs above: the two /security scan gaps, the installer's empty settings.json, and the failing `rev-list`. Since 44a0799, lines in claude/skills/security/SKILL.md after 142 moved down by 11, and lines in tests/lint-skills.sh by 13 after 1154, 28 after 1206, 47 after 2053, and up to 55 after about 2249:
+
 [NOTE] BACKLOG.md:104-107 — The `test-suite-lint-gaps` entry now also holds the missing lint pin for the /security rule's steering sentence, but the rest of the entry does not fit it. The entry opens with lint's checks "on the suites themselves", its reason for deferral is that no suite uses these forms, and its revisit criteria are about suites, so nothing there would bring the pin up again. Confidence: high, low impact.
   Suggested fix: Optional. Move the sentence to `reviewed-text-rule-project-docs`, whose rewording would touch that line and its pin anyway.
-
-Resolved since the review of ed0227a, both by 44a0799: `reviewed-text-rule-project-docs` did not name /security, and `test-suite-lint-gaps` listed `! grep -q`, which Bash rejects after a pipe.
 
 Carried forward from the 2026-12-15 review of ed0227a, still present (the code they cite has not changed since):
 
@@ -30,12 +60,6 @@ Carried forward from the 2026-12-15 review of ed0227a, still present (the code t
   Suggested fix: Settle it with BACKLOG `review-files-set-review-depth`, which names /security since 44a0799.
 
 From /security in the same review, all older than the changes it covered, now deferred to BACKLOG `security-scan-coverage-gaps`; SECURITY.md has the full text:
-
-[NOTE] claude/skills/security/SKILL.md:98-101, 187-191 — (security) The secret-history check reads only the last three commits of files that still exist, so a key removed earlier, or in a deleted file, goes unreported.
-  Suggested fix: Drop `-3`, and search all history once for key patterns in a full audit.
-
-[NOTE] claude/skills/security/SKILL.md:73-77 — (security) A changes-only scan reads `git diff` and `git diff --cached`, which leave out untracked files, and nothing has the scan say so.
-  Suggested fix: Add `git ls-files --others --exclude-standard`.
 
 [NOTE] claude/skills/security/SKILL.md:103-107, 128-132 — (security) The redaction rule allows the first four characters of any secret, half of a short password, and nothing stops a finding from quoting personal data.
   Suggested fix: See SECURITY.md.
@@ -213,9 +237,6 @@ Carried forward from the 2026-11-13 review of 9702e80, still present, not re-che
 
 [NOTE] zat.env-install.sh:275 — (security) The carried key list is fixed, so a narrowing `permissions` key that a later Claude Code adds is dropped until someone adds it to the list and the lint pin; `blockWritesOutsideWorkingDirectories` (Claude Code 2.1.314) was missed this way in cycle 1. The alternative, keeping every key the installer does not own, would also keep widening keys a later version adds. /security found no other narrowing key in 2.1.311 to 2.1.317. Confidence: medium.
   Suggested fix: Optional. Note the list in CLAUDE.md's Model baseline checklist (re-check on Claude Code upgrades), or choose a delete-what-we-own merge.
-
-[NOTE] zat.env-install.sh:199-201, 218, 362-363 — (security) The installer writes `{}` only when settings.json is missing. An empty or whitespace-only file makes every jq step exit 0 with no output, so the run prints its success lines (including "Added pre-push hook") while installing no gate, deny entries, or `classifyAllShell`, and Claude Code loads the empty file without error. /security reproduced it in a scratch directory. Predates this push. Confidence: high on the mechanism, low on likelihood.
-  Suggested fix: Write `{}` when the file is empty or whitespace only, stop when `jq -e 'type == "object"'` fails, and fail the run on a failed jq step.
 
 [NOTE] claude/references/networking.md:14 — The fix says "Python, uvicorn, and Docker all read it as `0.0.0.0`". Python was confirmed on this box; the uvicorn and Docker behavior was not run (no Docker access for this account). Confidence: medium that the sentence is exact for Docker.
   Suggested fix: Optional. Confirm with `docker run -p ":8080:80"` once, or soften to "can bind every interface".
@@ -398,9 +419,6 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 [NOTE] (carried forward) hooks/pre-push-codereview.sh:185, 222, 354, 386, 488, 613 — (also claude-code) The operator list appears in six places and the copies diverge (`)` and `}` differ, and only `_push_invocations` reads `&>`); the `&&` and `||` arms cannot match after `_normalize_ops`, which pads each character.
   Suggested fix: Optional. Single-source it in a helper.
 
-[NOTE] (carried forward) hooks/pre-push-codereview.sh:562, 638 — (claude-code) A failing `rev-list` reads as tag-only, while `_has_commits_outside_head` fails closed on the same call.
-  Suggested fix: Treat a non-zero exit as "not tag-only".
-
 [NOTE] (carried forward) hooks/pre-push-codereview.sh:382 — (claude-code, also security) `/usr/bin/gh repo create --push` is not detected, though the walker accepts `*/git`.
   Suggested fix: Also accept `*/gh`.
 
@@ -565,7 +583,21 @@ Carried forward from the 2026-11-03 review, verbatim. Line numbers may have shif
 
 ### Fixes Applied
 
-None.
+From the first /codefix cycle (all re-reviewed; tests pass, 1,447 checks against a baseline of 1,432):
+
+- [WARN] hooks/pre-push-codereview.sh — (security, also claude-code) A failed `git rev-list` read as "nothing unpushed" for tag pushes. `_has_unpushed_commits` now fails closed at both sites; two tests added.
+- [WARN] hooks/pre-push-codereview.sh — (security) A git that cannot run, or refuses to read the repository, read as "not in a repository". The check now runs before the tag-only exit, and only git's own "not a git repository" passes; six tests added.
+- [WARN] zat.env-install.sh — (security) An empty or invalid settings.json got success messages and no gate. A blank file now starts as `{}`, anything else that is not one JSON object stops the run, and a failed rewrite ends it. Checked here against nine scratch HOMEs; the suite covers it only through lint pins.
+- [WARN] claude/skills/tester/SKILL.md — (claude-code, also security) The later-date trial now carries the live-service limit of the step above it; lint pins it.
+- [WARN] CLAUDE.md:73 — (also claude-code) "Lint pins each" is now true: lint pins the /architect trial's condition, its throwaway clone, and its own `HOME`.
+
+From the second cycle (re-reviewed; 1,450 checks pass):
+
+- [WARN] hooks/pre-push-codereview.sh — (security) The check added in the first cycle passed a repository git could not open, because git calls that "not a git repository" too. A `.git` entry in the directory or any above it now refuses the push; two tests added.
+
+From the third and last cycle (re-reviewed; 1,458 checks pass, and its seven new cases on this account fail on the previous hook):
+
+- [WARN] hooks/pre-push-codereview.sh — (security) The hook took an unreadable ref or bare repository for a missing one. It now refuses unreadable files under `refs/`, an unreadable `packed-refs`, a bare layout git cannot open, any `show-ref` failure other than "missing", and the `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES` prefixes. A narrower case remains, as the first WARN above.
 
 ### Accepted Risks
 
@@ -582,6 +614,6 @@ None.
 - **Venv-activation chains auto-approved outside auto mode** (hooks/allow-venv-source.sh:20-24): in default, acceptEdits, plan, and dontAsk modes the hook still returns `allow` for `. .venv/bin/activate && <anything>`, including pipes, `$(...)`, and further commands. Kept deliberately by the user on 2026-10-01 when the auto-mode fix was approved: the hook exists to avoid the eval-like-builtin prompt, and its reach matches the accepted `Bash(python3 *)` and `Bash(make *)` grants in those modes. Recorded by the 2026-10-01 security scan.
 
 ---
-*Prior review (2026-12-15, commit ed0227a): Refresh review of aefed5c (/security: text under audit is not instructions) and ed0227a (three BACKLOG entries); 0 BLOCK, 1 WARN (a README sentence that misstated the exceptions to the new rule, fixed in 2879a26), 163 NOTEs, two of them resolved since and the rest carried forward above.*
+*Prior review (2026-12-15, commit 44a0799): Light review of one BACKLOG.md commit; 0 BLOCK, 0 WARN, 162 NOTEs, one of them new and the rest carried.*
 
-<!-- REVIEW_META: {"date":"2026-12-15","commit":"44a0799","reviewed_up_to":"44a0799bd990d8675ad4483ea4f3d67b55f98e87","base":"origin/main","tier":"light","block":0,"warn":0,"note":162} -->
+<!-- REVIEW_META: {"date":"2026-12-16","commit":"924ad05","reviewed_up_to":"924ad05092a68f75c04eed04ad00622780ce8c71","base":"origin/main","tier":"full","block":0,"warn":3,"note":164} -->
